@@ -957,6 +957,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let z0_gaps = crate::z0::check(p, &mut f);
     // DRC-035: parts on the board (placement quality).
     let place_gaps = crate::placement::check(p, geo, &mut f);
+    // DRC-036: decoupling capacitors near their IC supply pads.
+    let decap_gaps = crate::placement::decoupling(p, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
@@ -1069,6 +1071,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .into_iter()
         .chain(rf_gaps.unknown)
         .chain(place_gaps.unknown)
+        .chain(decap_gaps.unknown)
     {
         report = report.degrade(rule, CheckState::Unknown, &why);
     }
@@ -1077,6 +1080,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .into_iter()
         .chain(rf_gaps.not_applicable)
         .chain(place_gaps.not_applicable)
+        .chain(decap_gaps.not_applicable)
     {
         report = report.not_applicable(rule, &why);
     }

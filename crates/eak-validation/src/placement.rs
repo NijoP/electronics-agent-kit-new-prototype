@@ -4,10 +4,11 @@
 //! (`eak_engineering::placement_intel`, PLACE-DECAP-DISTANCE).
 
 use crate::planes::Gaps;
-use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
+use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{point_in_polygon, Rect};
 use eak_core::{Point, Project};
 use eak_engineering::board::BoardGeometry;
+use eak_engineering::placement_intel::{self, Role, DECAP_MAX_MM};
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     vec![rule(
@@ -15,6 +16,12 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         "Part on the board",
         "each placed part's courtyard is inside the board outline and off every cut-out (WARNING: an edge connector may overhang on purpose); checked at the courtyard corners and the outline and cut-out vertices",
         "EAK",
+    ),
+    rule(
+        "DRC-036",
+        "Decoupling capacitor near its IC",
+        format!("a capacitor from an IC supply net to ground (placement-analysis role) sits within {DECAP_MAX_MM} mm of the nearest IC pad on that net, centre to pad (WARNING)"),
+        "EAK default (DESK decap_max_mm; not a standard value; unverified)",
     )]
 }
 
@@ -63,6 +70,65 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) -> G
                     fp.refdes
                 )),
         );
+    }
+    gaps
+}
+
+/// DRC-036: each decoupling capacitor (role from `placement_intel::plan`) within
+/// `DECAP_MAX_MM` of the nearest placed IC pad on its supply net.
+pub(crate) fn decoupling(p: &Project, f: &mut Vec<Finding>) -> Gaps {
+    let mut gaps = Gaps::default();
+    let plan = placement_intel::plan(p);
+    let mut caps = 0;
+    for (id, cands) in &plan.anchors {
+        if plan.role(id) != Role::DecouplingCapacitor {
+            continue;
+        }
+        let Some(cap) = p.pcb.footprints.get(id) else {
+            continue;
+        };
+        caps += 1;
+        let nearest = cands
+            .iter()
+            .filter_map(|c| {
+                let ic = p.pcb.footprints.get(&c.footprint_id)?;
+                let at =
+                    placement_intel::pad_at(p, &c.footprint_id, ic.position, ic.rotation, &c.pad)?;
+                Some((cap.position.dist(at), ic.refdes.clone(), c.pad.clone()))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        let Some((d, ic, pad)) = nearest else {
+            continue;
+        };
+        let d_mm = d / 1e6;
+        if d_mm > DECAP_MAX_MM {
+            let msg = format!(
+                "decoupling capacitor {} is {d_mm:.2} mm from {ic}.{pad}, its nearest IC supply pad",
+                cap.refdes
+            );
+            f.push(
+                finding(
+                    "DRC-036",
+                    Warning,
+                    msg,
+                    vec![cap.id.clone()],
+                    Some(cap.position),
+                )
+                .key(&cap.id)
+                .measured(d_mm, "mm")
+                .required(Bound::Max, DECAP_MAX_MM, "mm")
+                .fix(format!(
+                    "Move {} within {DECAP_MAX_MM} mm of {ic}.{pad} (AutoPlace does this).",
+                    cap.refdes
+                )),
+            );
+        }
+    }
+    if caps == 0 {
+        gaps.not_applicable.push((
+            "DRC-036",
+            "no decoupling capacitor found by the placement analysis".into(),
+        ));
     }
     gaps
 }

@@ -72,3 +72,40 @@ fn a_part_whose_courtyard_leaves_the_board_is_warned() {
     p.pcb.footprints.clear();
     assert_eq!(drc::run(&p).state_of("DRC-035"), CheckState::NotApplicable);
 }
+
+/// U1 (an IC by its refdes) with +3V3 on pad 1 at (20, 21.27) mm and C1 from +3V3 to GND.
+fn decoupled(cap_at: (f64, f64)) -> Project {
+    let mut p = board((20.0, 20.0));
+    let mut u1 = p.pcb.footprints.remove("J1").unwrap();
+    u1.id = "U1".into();
+    u1.refdes = "U1".into();
+    u1.pad_nets = [("1".into(), "+3V3".into()), ("2".into(), "GND".into())].into();
+    let mut c1 = u1.clone();
+    c1.id = "C1".into();
+    c1.refdes = "C1".into();
+    c1.symbol_id = "sym_C1".into();
+    c1.position = Point::mm(cap_at.0, cap_at.1);
+    p.pcb.footprints.insert("U1".into(), u1);
+    p.pcb.footprints.insert("C1".into(), c1);
+    p
+}
+
+#[test]
+fn a_decoupling_capacitor_far_from_its_ic_supply_pad_is_warned() {
+    // 1.73 mm from U1.1: within the 2 mm default.
+    assert_eq!(
+        drc::run(&decoupled((20.0, 23.0))).state_of("DRC-036"),
+        CheckState::Pass
+    );
+    // 10 mm away.
+    let r = drc::run(&decoupled((30.0, 20.0)));
+    assert_eq!(r.state_of("DRC-036"), CheckState::Warning);
+    let f = r.findings.iter().find(|f| f.rule_id == "DRC-036").unwrap();
+    assert_eq!(f.objects, vec!["C1".to_string()]);
+    assert!(f.message.contains("U1.1"), "{}", f.message);
+    // No decoupling capacitor at all.
+    assert_eq!(
+        drc::run(&board((20.0, 20.0))).state_of("DRC-036"),
+        CheckState::NotApplicable
+    );
+}
