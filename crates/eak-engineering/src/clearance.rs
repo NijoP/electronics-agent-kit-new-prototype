@@ -118,6 +118,7 @@ mod tests {
             via_diameter: 800_000,
             nets: vec!["HV".into()],
             target_z0_ohm: None,
+            z0_tolerance_pct: None,
         });
         c
     }

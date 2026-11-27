@@ -45,6 +45,10 @@
 //!   keys; a v10 record has neither, exactly the v11 meaning. Only the version number changes; a
 //!   v11 file is refused by v10 builds, which would silently drop the conflicts and so show a
 //!   disputed value as settled.
+//! * v11 → v12 (ADR-0061): a net class's `z0_tolerance_pct` (single-ended impedance tolerance)
+//!   is new and absent means undeclared: DRC-034 is UNKNOWN, never PASS, exactly the v11 meaning.
+//!   Only the version number changes; a v12 file is refused by v11 builds, which would silently
+//!   drop the declared tolerance.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -77,10 +81,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v9 → v10 and v10 → v11 only add optional data: the version number is all that
-    // changes.
-    if found <= 10 {
-        raw["schema_version"] = Value::from(11);
+    // v6 → v7 up to v11 → v12 only add optional data: the version number is all that changes.
+    if found <= 11 {
+        raw["schema_version"] = Value::from(12);
     }
     Ok(raw)
 }
@@ -869,6 +872,39 @@ mod tests {
             panic!("integrity must refuse the requirement record");
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    /// v11 → v12 (ADR-0061): a v11 file loads with no impedance tolerance, a declared one
+    /// round-trips, and a non-positive one fails integrity.
+    #[test]
+    fn v12_impedance_tolerance_migrates_and_round_trips() {
+        let plain = Project::new("v11-board");
+        let mut v: Value = serde_json::from_str(&to_json(&plain)).unwrap();
+        v["schema_version"] = Value::from(11);
+        let p = from_json(&v.to_string()).expect("a v11 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert_eq!(p.constraints.default_class.z0_tolerance_pct, None);
+        assert_eq!(p, plain);
+        assert!(!to_json(&p).contains("z0_tolerance_pct"));
+
+        let mut q = Project::new("v12-board");
+        q.constraints.default_class.target_z0_ohm = Some(50.0);
+        q.constraints.default_class.z0_tolerance_pct = Some(10.0);
+        let json = to_json(&q);
+        assert!(json.contains("\"z0_tolerance_pct\": 10.0"), "{json}");
+        let back = from_json(&json).expect("a v12 project loads");
+        assert_eq!(back, q);
+        assert_eq!(json, to_json(&back));
+
+        let mut bad = q.clone();
+        bad.constraints.default_class.z0_tolerance_pct = Some(0.0);
+        let problems = crate::integrity::check(&bad);
+        assert!(
+            problems
+                .iter()
+                .any(|e| e.contains("impedance tolerance must be positive")),
+            "{problems:?}"
+        );
     }
 
     /// v9 → v11 (ADR-0060): a v9 file loads with no conflicts and no classification, an entry's

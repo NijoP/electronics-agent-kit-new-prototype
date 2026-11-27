@@ -208,6 +208,7 @@ fn build() -> Engine {
                 via_diameter: 600_000,
                 nets: vec![DP.into(), DN.into()],
                 target_z0_ohm: None,
+                z0_tolerance_pct: None,
             },
         },
     );

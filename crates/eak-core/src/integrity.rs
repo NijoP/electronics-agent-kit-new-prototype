@@ -287,6 +287,12 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
                 class.name
             ));
         }
+        if class.z0_tolerance_pct.is_some_and(|t| !pos(t)) {
+            e.push(format!(
+                "net class {} impedance tolerance must be positive",
+                class.name
+            ));
+        }
     }
     for (i, d) in c.diff_pairs.iter().enumerate() {
         let name = format!("differential pair {}/{}", d.positive, d.negative);

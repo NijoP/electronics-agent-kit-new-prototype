@@ -479,7 +479,8 @@ part, pin and net traceable and all required ERC gates truly evaluated. Gate sta
   - in review: increment 1 (DRC-033 antenna keep-out declared, DRC-021 region keep-outs, DRC-029..031 return-path rules from M7.6) on fm/eak-m78-rf, IMPLEMENTED - NOT VERIFIED
   - limits: footprint-carried antenna keep-outs (from the part footprint) NOT IMPLEMENTED; a module antenna area is only enforced when the engineer declares a keep-out region
 - [ ] M7.9 — High-speed rules where inputs/models are defined · `NOT STARTED` · electronics lead · deps: M7.7
-  - gap: no PR or main CI evidence yet · blocker: deps M7.7
+  - in review: single-ended impedance DRC-034 against `NetClass.z0_tolerance_pct` (schema v12, ADR-0061) on fm/eak-m79-z0, IMPLEMENTED - NOT VERIFIED; differential pairs DRC-024..026 and pair-aware layers (M7.7)
+  - limits: closed-form estimates only (no field solver); HV and high-current rules stay with DRC-002/008/027/028 and the eng-rules workstream
 - [ ] M7.10 — Copper plane, connectivity, stitching, thermal and power-distribution checks · `IN PROGRESS` · electronics lead · deps: M7.6
   - groundwork: planes and stack-up (E5, ui-evidence `scenarios/e5-planes.json`); zone stitching and dead-copper removal (ADR-0030, code-reviewed only)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
