@@ -172,6 +172,15 @@ fn a_propose_session_never_moves_the_project_and_a_person_applies_it_as_one_step
         assert!(c["before"]["errors"].is_u64() && c["after"]["errors"].is_u64());
         assert!(c["label"].is_string() && c["not_implemented"].is_array());
     }
+    // ADR-0070: EAK's own verdict, recomputed on the copy, with the gates it changes.
+    let verdict = r["verification"]["state"].as_str().unwrap();
+    assert!(
+        ["REGRESSES", "NO_REGRESSION_FOUND"].contains(&verdict),
+        "{v}"
+    );
+    assert!(r["gates"].is_array(), "{v}");
+    let basis = r["verification"]["basis"].as_str().unwrap();
+    assert!(basis.contains("does not prove"), "{v}");
     let labels: Vec<&str> = r["evidence"]
         .as_array()
         .unwrap()
@@ -275,6 +284,8 @@ fn a_proposal_goes_stale_when_the_project_moves_and_cannot_be_applied() {
             .contains("revision 0"),
         "{v}"
     );
+    // ADR-0070: a review EAK could not run is NOT_VERIFIED, never a pass.
+    assert_eq!(v["result"]["verification"]["state"], "NOT_VERIFIED", "{v}");
     // A new step on a stale proposal is refused; reads fall back to the project.
     let place_c =
         json!({"type": "PlaceSymbol", "component_id": "C_0805", "position": {"x": 0, "y": 0}});
