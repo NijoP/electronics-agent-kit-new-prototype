@@ -15,6 +15,7 @@ use eak_core::{
 };
 use eak_engineering::clearance;
 use eak_engineering::copper::{self, ItemKind};
+use eak_engineering::impedance;
 use eak_engineering::router::{self, RouteResult, RouterOptions};
 use eak_validation::{drc, CheckState, Severity};
 
@@ -511,4 +512,75 @@ fn voltage_spacing_is_unknown_not_pass_while_an_input_is_undeclared() {
     let (s, why) = state(&no_v);
     assert_eq!(s, CheckState::Unknown, "{why}");
     assert!(why.contains("no declared voltage for: HV"), "{why}");
+}
+
+/// M7.11 RF board: a 50-ish ohm feed (class target = the IPC-2141A Top estimate at its width,
+/// 10 % tolerance) from header J1 to a chip-antenna part A1 whose footprint carries an antenna
+/// keep-out (synthetic test part and keep-out, not library data). Accepted when the feed and its
+/// ground route, nothing lands in the keep-out (DRC-033 PASS), the routed feed is within its
+/// impedance band (DRC-034 PASS) and DRC finds no clearance or short error.
+#[test]
+fn rf_feed_routes_to_an_antenna_part_within_its_impedance_and_keep_out() {
+    const FEED: &str = "RF_FEED";
+    const W: i64 = 300_000;
+    let st = four_layer();
+    let g = impedance::geometry(&st, CopperLayer::Top).expect("Top is a microstrip");
+    let z = impedance::z0(g, W).ohm().expect("inside the model");
+    let mut p = Project::new("rf");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 50.0),
+        Point::mm(0.0, 50.0),
+    ];
+    p.pcb.board.stackup = st;
+    let mut ant = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+    ant.id = "TEST_CHIP_ANTENNA".into();
+    ant.name = "Chip antenna (test part)".into();
+    ant.footprint.antenna_keepout = Some(eak_core::Rect {
+        min: Point::mm(-2.0, 3.0),
+        max: Point::mm(2.0, 6.0),
+    });
+    p.library.insert(ant.id.clone(), ant.clone());
+    place(&mut p, "J1", Point::mm(10.0, 30.0), Rotation::R0);
+    place(&mut p, "A1", Point::mm(40.0, 30.0), Rotation::R0);
+    p.pcb.footprints.get_mut("A1").unwrap().component_id = ant.id.clone();
+    // The upper pad of each carries the feed.
+    assign(&mut p, "J1", FEED, "GND", |c| -(c.y as f64));
+    assign(&mut p, "A1", FEED, "GND", |c| -(c.y as f64));
+    p.constraints.net_classes.push(NetClass {
+        name: "RF".into(),
+        track_width: W,
+        clearance: 200_000,
+        via_drill: 300_000,
+        via_diameter: 600_000,
+        nets: vec![FEED.into()],
+        target_z0_ohm: Some(z),
+        z0_tolerance_pct: Some(10.0),
+    });
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    commit(&mut p, &res);
+    let r = drc::run(&p);
+    for rule in ["DRC-033", "DRC-034"] {
+        let why = &r
+            .rule_results
+            .iter()
+            .find(|x| x.rule_id == rule)
+            .unwrap()
+            .reason;
+        assert_eq!(r.state_of(rule), CheckState::Pass, "{rule}: {why}");
+    }
+    let bad: Vec<String> = r
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| ["DRC-002", "DRC-003", "DRC-004"].contains(&f.rule_id.as_str()))
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
 }
