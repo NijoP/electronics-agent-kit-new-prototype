@@ -496,3 +496,24 @@ fn cli_reads_the_rule_registry_and_the_domain_composition() {
     assert_eq!(composed, ["DRC-024", "DRC-025", "DRC-026"], "{r}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0064 (M8.1) through the real CLI: `eak coverage` lists every electrical rule with an
+/// explicit state and the checks that are not implemented; it never reports complete coverage.
+#[test]
+fn cli_reports_electrical_coverage_with_not_implemented_rows() {
+    let root = temp_dir("coverage");
+    let dir = root.join("coverage.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Coverage"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["coverage"]);
+    assert_eq!(code, 0, "{r}");
+    let c = &r["result"];
+    assert_eq!(c["complete"], false, "{r}");
+    let rows = c["rows"].as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|x| x["id"] == "ERC-001" && x["row"] == "EVALUATED"));
+    assert!(rows.iter().any(|x| x["row"] == "NOT_IMPLEMENTED"));
+    assert!(c["counts"]["not_implemented"].as_u64().unwrap() > 0);
+    let _ = std::fs::remove_dir_all(root);
+}
