@@ -30,6 +30,7 @@ fn limits(return_via: Option<Option<Nm>>, neck: Option<Option<Nm>>) -> C {
         enclosure: None,
         return_via_max_distance: return_via,
         plane_min_neck_width: neck,
+        decap_max_distance: None,
     }
 }
 
@@ -74,6 +75,7 @@ fn reference_plane_limits_are_set_refused_cleared_undone_and_saved() {
             enclosure: None,
             return_via_max_distance: None,
             plane_min_neck_width: None,
+            decap_max_distance: None,
         },
     );
     assert!(r.accepted, "{:?}", r.error);

@@ -5,10 +5,11 @@
 
 use crate::planes::Gaps;
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
+use eak_core::geom::to_mm;
 use eak_core::geom::{point_in_polygon, Rect};
 use eak_core::{Point, Project};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::placement_intel::{self, Role, DECAP_MAX_MM};
+use eak_engineering::placement_intel::{self, Role};
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     vec![rule(
@@ -20,8 +21,8 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
     rule(
         "DRC-036",
         "Decoupling capacitor near its IC",
-        format!("a capacitor from an IC supply net to ground (placement-analysis role) sits within {DECAP_MAX_MM} mm of the nearest IC pad on that net, centre to pad (WARNING)"),
-        "EAK default (DESK decap_max_mm; not a standard value; unverified)",
+        "a capacitor from an IC supply net to ground (placement-analysis role) sits within the declared decap_max_distance of the nearest IC pad on that net, centre to pad (WARNING); UNKNOWN while no distance is declared",
+        "Project constraints (ADR-0063)",
     )]
 }
 
@@ -74,12 +75,13 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) -> G
     gaps
 }
 
-/// DRC-036: each decoupling capacitor (role from `placement_intel::plan`) within
-/// `DECAP_MAX_MM` of the nearest placed IC pad on its supply net.
+/// DRC-036: each decoupling capacitor (role from `placement_intel::plan`) within the declared
+/// `decap_max_distance` of the nearest placed IC pad on its supply net; UNKNOWN while undeclared.
 pub(crate) fn decoupling(p: &Project, f: &mut Vec<Finding>) -> Gaps {
     let mut gaps = Gaps::default();
     let plan = placement_intel::plan(p);
     let mut caps = 0;
+    let limit = p.constraints.decap_max_distance;
     for (id, cands) in &plan.anchors {
         if plan.role(id) != Role::DecouplingCapacitor {
             continue;
@@ -100,8 +102,11 @@ pub(crate) fn decoupling(p: &Project, f: &mut Vec<Finding>) -> Gaps {
         let Some((d, ic, pad)) = nearest else {
             continue;
         };
-        let d_mm = d / 1e6;
-        if d_mm > DECAP_MAX_MM {
+        let Some(max) = limit else {
+            continue;
+        };
+        let (d_mm, max_mm) = (d / 1e6, to_mm(max));
+        if d > max as f64 + 1.0 {
             let msg = format!(
                 "decoupling capacitor {} is {d_mm:.2} mm from {ic}.{pad}, its nearest IC supply pad",
                 cap.refdes
@@ -116,9 +121,9 @@ pub(crate) fn decoupling(p: &Project, f: &mut Vec<Finding>) -> Gaps {
                 )
                 .key(&cap.id)
                 .measured(d_mm, "mm")
-                .required(Bound::Max, DECAP_MAX_MM, "mm")
+                .required(Bound::Max, max_mm, "mm")
                 .fix(format!(
-                    "Move {} within {DECAP_MAX_MM} mm of {ic}.{pad} (AutoPlace does this).",
+                    "Move {} within {max_mm:.2} mm of {ic}.{pad}.",
                     cap.refdes
                 )),
             );

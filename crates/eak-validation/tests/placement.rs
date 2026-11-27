@@ -87,12 +87,14 @@ fn decoupled(cap_at: (f64, f64)) -> Project {
     c1.position = Point::mm(cap_at.0, cap_at.1);
     p.pcb.footprints.insert("U1".into(), u1);
     p.pcb.footprints.insert("C1".into(), c1);
+    // The board's declared limit (ADR-0063).
+    p.constraints.decap_max_distance = Some(2_000_000);
     p
 }
 
 #[test]
 fn a_decoupling_capacitor_far_from_its_ic_supply_pad_is_warned() {
-    // 1.73 mm from U1.1: within the 2 mm default.
+    // 1.73 mm from U1.1: within the declared 2 mm.
     assert_eq!(
         drc::run(&decoupled((20.0, 23.0))).state_of("DRC-036"),
         CheckState::Pass
@@ -103,6 +105,18 @@ fn a_decoupling_capacitor_far_from_its_ic_supply_pad_is_warned() {
     let f = r.findings.iter().find(|f| f.rule_id == "DRC-036").unwrap();
     assert_eq!(f.objects, vec!["C1".to_string()]);
     assert!(f.message.contains("U1.1"), "{}", f.message);
+    // No declared distance: not checked, never PASS.
+    let mut p = decoupled((20.0, 23.0));
+    p.constraints.decap_max_distance = None;
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-036"), CheckState::Unknown);
+    let why = &r
+        .rule_results
+        .iter()
+        .find(|x| x.rule_id == "DRC-036")
+        .unwrap()
+        .reason;
+    assert!(why.contains("decap_max_distance"), "{why}");
     // No decoupling capacitor at all.
     assert_eq!(
         drc::run(&board((20.0, 20.0))).state_of("DRC-036"),

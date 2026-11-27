@@ -483,6 +483,10 @@ pub fn engineering_inputs() -> Value {
                 "plane_min_neck_width",
                 nullable(nm("narrowest allowed neck of a plane zone fill")),
             ),
+            (
+                "decap_max_distance",
+                nullable(nm("largest distance from a decoupling capacitor to its IC supply pad")),
+            ),
         ],
         &[],
     )
