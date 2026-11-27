@@ -785,3 +785,50 @@ fn a_mixed_signal_board_keeps_its_clock_over_the_digital_ground() {
         .collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// M7.11 high-current board: a declared 3 A supply between two 5.08 mm screw terminals on a
+/// 2-layer 1 oz board. Accepted when it routes and DRC-008 (IPC-2221 track current for the
+/// declared current) PASSES on the committed copper, with no clearance, short or unrouted error.
+#[test]
+fn a_declared_high_current_net_is_routed_wide_enough() {
+    let mut p = Project::new("hc");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 30.0),
+        Point::mm(0.0, 30.0),
+    ];
+    p.pcb.board.stackup = Stackup::two_layer(1_600_000, 1.0, "FR-4", FR4_ER);
+    let term = eak_core::builtin::get("TERM_1x02_P5.08").unwrap();
+    p.library.insert(term.id.clone(), term.clone());
+    for (id, x) in [("J1", 10.0), ("J2", 50.0)] {
+        place(&mut p, id, Point::mm(x, 15.0), Rotation::R0);
+        p.pcb.footprints.get_mut(id).unwrap().component_id = term.id.clone();
+        assign(&mut p, id, "VIN", "GND", |c| -(c.y as f64));
+    }
+    p.constraints.net_currents_a.insert("VIN".into(), 3.0);
+    p.constraints.net_currents_a.insert("GND".into(), 3.0);
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    commit(&mut p, &res);
+    let r = drc::run(&p);
+    let why = &r
+        .rule_results
+        .iter()
+        .find(|x| x.rule_id == "DRC-008")
+        .unwrap()
+        .reason;
+    assert_eq!(r.state_of("DRC-008"), CheckState::Pass, "{why}");
+    let bad: Vec<String> = r
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| ["DRC-002", "DRC-003", "DRC-004", "DRC-008"].contains(&f.rule_id.as_str()))
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
