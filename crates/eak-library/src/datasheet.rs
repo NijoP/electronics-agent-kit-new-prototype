@@ -15,6 +15,7 @@
 use eak_core::datasheet::{
     DatasheetSource, DatasheetValue, Extraction, LimitClass, PartScope, Statistic,
 };
+use eak_validation::pinout::{DatasheetPin, DatasheetPinout};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -525,6 +526,238 @@ pub fn extract(text: &str, meta: &DocumentMeta) -> Result<DatasheetExtraction, S
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// M5.5 pin tables
+
+pub const PINOUT_LIMITATIONS: &[&str] = &[
+    "reads extracted text only; pinout drawings are not read, only the pin table",
+    "the table is read under a pin-configuration/pin-functions heading with a header naming a pin-name and one pin-number column; tables with one number column per package are skipped",
+    "a pin-number cell may list several pins (1, 2 or 2-4); each becomes one row",
+];
+
+/// A datasheet pin table read from extracted text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinoutExtraction {
+    pub pinout: DatasheetPinout,
+    pub meta: DocumentMeta,
+    pub pages: u32,
+    pub sections: Vec<(u32, String)>,
+    pub skipped: Vec<SkippedRow>,
+    pub skipped_not_listed: usize,
+    pub limitations: Vec<String>,
+}
+
+fn pin_section(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    [
+        "pin configuration",
+        "pin functions",
+        "pin description",
+        "pin assignment",
+        "pin definitions",
+        "pinout",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PinCol {
+    Number,
+    Name,
+    Function,
+    Other,
+}
+
+/// Header columns of a pin table, when the line names a pin-name and a pin-number column.
+fn pin_header(line: &str) -> Option<Vec<(PinCol, f64)>> {
+    let cols: Vec<(PinCol, f64)> = cells(line)
+        .iter()
+        .map(|c| {
+            let u = c.text.to_ascii_uppercase();
+            let kind = if u.contains("NAME") {
+                PinCol::Name
+            } else if u == "PIN"
+                || u == "NO"
+                || u.contains("NO.")
+                || u.contains("NUMBER")
+                || u == "PIN #"
+                || u == "#"
+            {
+                PinCol::Number
+            } else if u.contains("I/O") || u.contains("TYPE") {
+                PinCol::Function
+            } else {
+                PinCol::Other
+            };
+            (kind, c.centre())
+        })
+        .collect();
+    let has = |k: PinCol| cols.iter().any(|(c, _)| *c == k);
+    (has(PinCol::Name) && has(PinCol::Number)).then_some(cols)
+}
+
+/// `1`, `2, 4`, `2-4`, `A1`, `EP`, `Thermal pad`: the pin numbers a cell lists.
+fn pin_numbers(s: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for part in s.split(',').map(str::trim) {
+        if part.is_empty() {
+            return None;
+        }
+        let dash = part.split_once(['-', '\u{2013}']).and_then(|(a, b)| {
+            Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+        });
+        if let Some((a, b)) = dash {
+            if a >= b || b - a > 64 {
+                return None;
+            }
+            out.extend((a..=b).map(|n| n.to_string()));
+            continue;
+        }
+        let alnum = part.chars().all(|c| c.is_ascii_alphanumeric());
+        let lower = part.to_ascii_lowercase();
+        let exposed = matches!(
+            lower.as_str(),
+            "thermal pad" | "exposed pad" | "powerpad" | "epad" | "ep" | "pad" | "tab"
+        );
+        if (alnum && part.len() <= 6) || exposed {
+            out.push(part.to_string());
+        } else {
+            return None;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// How far (characters) a cell may sit from its pin-table header column.
+const PIN_ALIGN_TOLERANCE: f64 = 12.0;
+
+/// Read the pin table of `text` for `package` (see [`PINOUT_LIMITATIONS`]).
+pub fn extract_pinout(
+    text: &str,
+    meta: &DocumentMeta,
+    package: Option<&str>,
+) -> Result<PinoutExtraction, String> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(format!("text is larger than {MAX_TEXT_BYTES} bytes"));
+    }
+    if meta.manufacturer.trim().is_empty() {
+        return Err("manufacturer is required".into());
+    }
+    let mut out = PinoutExtraction {
+        pinout: DatasheetPinout {
+            document_sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
+            package: package
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(String::from),
+            pins: Vec::new(),
+        },
+        meta: meta.clone(),
+        pages: 0,
+        sections: Vec::new(),
+        skipped: Vec::new(),
+        skipped_not_listed: 0,
+        limitations: PINOUT_LIMITATIONS.iter().map(|s| s.to_string()).collect(),
+    };
+    let mut in_section = false;
+    let mut header: Option<Vec<(PinCol, f64)>> = None;
+    let mut line_no: u32 = 0;
+    for (pi, page) in text.split('\u{c}').enumerate() {
+        let page_no = pi as u32 + 1;
+        out.pages = page_no;
+        for line in page.lines() {
+            line_no += 1;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let cs = cells(line);
+            if cs.len() <= 2 && pin_section(line) {
+                in_section = true;
+                header = None;
+                out.sections.push((page_no, line.trim().to_string()));
+                continue;
+            }
+            if section_of(line).is_some() && cs.len() <= 2 {
+                in_section = false;
+                header = None;
+                continue;
+            }
+            if !in_section {
+                continue;
+            }
+            if let Some(h) = pin_header(line) {
+                header = Some(h);
+                continue;
+            }
+            let Some(cols) = &header else { continue };
+            if cs.len() < 2 {
+                continue;
+            }
+            let mut skip = |why: String| {
+                if out.skipped.len() < MAX_SKIPPED {
+                    out.skipped.push(SkippedRow {
+                        page: page_no,
+                        line: line_no,
+                        row: line.trim().to_string(),
+                        why,
+                    });
+                } else {
+                    out.skipped_not_listed += 1;
+                }
+            };
+            if cols.iter().filter(|(k, _)| *k == PinCol::Number).count() > 1 {
+                skip("the table has several pin-number columns (one per package); not read".into());
+                continue;
+            }
+            let mut number: Option<&Cell> = None;
+            let mut name: Option<&Cell> = None;
+            let mut function: Option<&Cell> = None;
+            for c in &cs {
+                let nearest = cols.iter().min_by(|a, b| {
+                    (a.1 - c.centre())
+                        .abs()
+                        .total_cmp(&(b.1 - c.centre()).abs())
+                });
+                let Some((kind, x)) = nearest else { continue };
+                if (x - c.centre()).abs() > PIN_ALIGN_TOLERANCE {
+                    continue;
+                }
+                let slot = match kind {
+                    PinCol::Number => &mut number,
+                    PinCol::Name => &mut name,
+                    PinCol::Function => &mut function,
+                    PinCol::Other => continue,
+                };
+                if slot.is_none() {
+                    *slot = Some(c);
+                }
+            }
+            let (Some(number), Some(name)) = (number, name) else {
+                skip("no pin number and pin name under the header columns".into());
+                continue;
+            };
+            let Some(numbers) = pin_numbers(&number.text) else {
+                skip(format!("{:?} is not a pin number list", number.text));
+                continue;
+            };
+            let function = function
+                .map(|c| c.text.trim().to_string())
+                .filter(|f| f.chars().any(|c| c.is_alphanumeric()));
+            for n in numbers {
+                out.pinout.pins.push(DatasheetPin {
+                    number: n,
+                    name: name.text.trim().to_string(),
+                    function: function.clone(),
+                    page: Some(page_no),
+                    line: Some(line_no),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,5 +969,66 @@ mod tests {
         assert!(extract(&sample(), &m).is_err());
         let big = "x".repeat(MAX_TEXT_BYTES + 1);
         assert!(extract(&big, &meta()).is_err());
+    }
+
+    /// A synthetic pin table written for this test (not taken from any real document).
+    fn pin_sample() -> String {
+        [
+            "Cover page".to_string(),
+            "\u{c}5  Pin Configuration and Functions".to_string(),
+            at(&[(0, "VIN  1    5  VOUT")]),
+            at(&[(0, "NAME"), (12, "NO."), (20, "I/O"), (28, "DESCRIPTION")]),
+            at(&[(0, "VIN"), (12, "1"), (20, "I"), (28, "Input supply")]),
+            at(&[(0, "GND"), (12, "2, 4"), (20, "\u{2014}"), (28, "Ground")]),
+            at(&[(0, "EN"), (12, "3"), (20, "I"), (28, "Enable input")]),
+            at(&[(28, "description continued")]),
+            at(&[(0, "VOUT"), (12, "5"), (20, "O"), (28, "Output")]),
+            at(&[(0, "Thermal pad"), (12, "EP"), (28, "Connect to GND")]),
+            at(&[(0, "BAD"), (12, "x?y"), (20, "I"), (28, "oops")]),
+            "6.1  Absolute Maximum Ratings".to_string(),
+            at(&[(0, "Input voltage"), (12, "6"), (20, "V")]),
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn pin_tables_become_pins_with_page_line_and_function() {
+        let x = extract_pinout(&pin_sample(), &meta(), Some("SOT-23-5")).unwrap();
+        let got: Vec<(&str, &str)> = x
+            .pinout
+            .pins
+            .iter()
+            .map(|p| (p.number.as_str(), p.name.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1", "VIN"),
+                ("2", "GND"),
+                ("4", "GND"),
+                ("3", "EN"),
+                ("5", "VOUT"),
+                ("EP", "Thermal pad"),
+            ],
+            "{:?}",
+            x.skipped
+        );
+        assert_eq!(x.pinout.pins[0].function.as_deref(), Some("I"));
+        assert_eq!(x.pinout.pins[1].function, None, "a dash is no function");
+        assert_eq!(x.pinout.pins[0].page, Some(2));
+        assert_eq!(x.pinout.package.as_deref(), Some("SOT-23-5"));
+        assert_eq!(x.sections.len(), 1);
+        assert!(x.skipped.iter().any(|s| s.row.starts_with("BAD")));
+        assert!(!x.pinout.pins.iter().any(|p| p.name.starts_with("Input")));
+    }
+
+    #[test]
+    fn pin_number_cells() {
+        assert_eq!(pin_numbers("2-4").unwrap(), ["2", "3", "4"]);
+        assert_eq!(pin_numbers("1, 8").unwrap(), ["1", "8"]);
+        assert_eq!(pin_numbers("A1").unwrap(), ["A1"]);
+        assert!(pin_numbers("4-2").is_none());
+        assert!(pin_numbers("see note").is_none());
+        assert!(pin_numbers("").is_none());
     }
 }

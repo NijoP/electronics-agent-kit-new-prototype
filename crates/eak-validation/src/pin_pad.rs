@@ -313,7 +313,7 @@ pub fn verify(def: &ComponentDef) -> PinPadReport {
         rule_results,
         overall,
         not_implemented: vec![
-            "PP-006 pin names and functions against the datasheet pinout table".into(),
+            "PP-006 pin names and functions against the datasheet pinout table (needs a pin table: `pinout::verify`)".into(),
         ],
         limitations: vec![
             "an exposed pad is one of at least 3x the median pad area".into(),
