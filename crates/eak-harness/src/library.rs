@@ -1,4 +1,4 @@
-//! Component selection tools (M5.1, M5.6, M5.7), all in the Read category.
+//! Component selection and sourcing tools (M5.1, M5.6, M5.7, M5.9), all in the Read category.
 //!
 //! The agent states a role's needs as an `eak_library::selection::FamilyRequirement` and EAK
 //! searches, compares and checks alternatives itself; the agent never certifies a part. Sources:
@@ -6,6 +6,7 @@
 //! path), and the LCSC slot, which is reported as not connected and never called. Nothing here
 //! changes the project; a chosen part enters it only through a design command.
 
+use eak_library::procurement::{self, SourcingPolicy};
 use eak_library::selection::{self, EvalContext, FamilyRequirement};
 use eak_library::sources::local::{ListFormat, LocalListSource, MAX_FILE_BYTES};
 use eak_library::sources::BuiltinSource;
@@ -13,6 +14,7 @@ use eak_library::{LcscSlot, Part, PartKey, PartSource, SourceStatus};
 use eak_runtime::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 fn s(text: &str) -> Value {
@@ -73,6 +75,20 @@ pub fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
                     "part_list_path": list,
                 }),
                 &["original", "alternative"],
+            ),
+        ),
+        (
+            "library_sourcing_report",
+            "Sourcing report of the current revision's BOM (M5.9): per line the needed quantity (line quantity × boards), every offer with its source, retrieval time and freshness under offer_max_age_s, the inventory state (covered, short, out of stock, stock not stated, stale only, no offer, not found), covering sources, named alternates, lifecycle wording, and a procurement status: ready only with two fresh covering sources and no end-of-life wording, at risk with one, blocked otherwise. Never claims availability without a fresh covering offer.",
+            obj(
+                json!({
+                    "boards": {"type": "integer", "minimum": 1},
+                    "offer_max_age_s": {"type": "integer", "minimum": 0, "description": "oldest offer age whose stock and price are used, s"},
+                    "currency": s("currency for prices and the total, e.g. USD; omit for no cost"),
+                    "alternates": {"type": "object", "description": "component id -> [{manufacturer, mpn}] alternate parts counted as second sources for supply only", "additionalProperties": {"type": "array", "items": part_ref()}},
+                    "part_list_path": list,
+                }),
+                &["boards", "offer_max_age_s"],
             ),
         ),
     ]
@@ -295,6 +311,42 @@ pub fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, String> 
                 &ctx,
             ))?
         }
+        "library_sourcing_report" => {
+            let num = |k: &str| {
+                args.get(k)
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| format!("{k} must be a non-negative integer"))
+            };
+            let policy = SourcingPolicy {
+                boards: num("boards")?.max(1),
+                offer_max_age_s: num("offer_max_age_s")?,
+                currency: args
+                    .get("currency")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(String::from),
+            };
+            let mut alternates: BTreeMap<String, Vec<PartKey>> = BTreeMap::new();
+            if let Some(Value::Object(m)) = args.get("alternates") {
+                for (comp, list) in m {
+                    let refs: Vec<PartRef> = serde_json::from_value(list.clone())
+                        .map_err(|e| format!("alternates.{comp}: {e}"))?;
+                    for r in refs {
+                        let k = PartKey::new(&r.manufacturer, &r.mpn)
+                            .map_err(|e| format!("alternates.{comp}: {e}"))?;
+                        alternates.entry(comp.clone()).or_default().push(k);
+                    }
+                }
+            }
+            to_json(&procurement::sourcing_report(
+                engine.project(),
+                &sources.all(),
+                &alternates,
+                &policy,
+                now,
+            ))?
+        }
         other => return Err(format!("no library tool named {other}")),
     };
     let mut out = json!({"result": result, "now_unix_s": now});
@@ -311,7 +363,7 @@ mod tests {
     #[test]
     fn every_library_tool_is_named_and_has_an_object_schema() {
         let specs = tool_specs();
-        assert_eq!(specs.len(), 3);
+        assert_eq!(specs.len(), 4);
         for (name, _, schema) in specs {
             assert!(name.starts_with("library_"));
             assert_eq!(schema["type"], "object");
@@ -370,5 +422,40 @@ mod tests {
             .find(|s| s["id"] == LcscSlot::ID)
             .unwrap();
         assert_eq!(lcsc["status"], "not connected");
+    }
+
+    #[test]
+    fn a_bom_line_without_any_offer_is_blocked_not_available() {
+        let mut p = eak_core::Project::new("sourcing-tool");
+        let def = eak_core::builtin::components()
+            .into_iter()
+            .find(|c| c.manufacturer.is_some() && c.mpn.is_some())
+            .expect("a built-in part with a manufacturer and MPN");
+        let comp = def.id.clone();
+        p.library.insert(comp.clone(), def);
+        let sheet = p.first_sheet_id().cloned().unwrap_or_default();
+        p.schematic.symbols.insert(
+            "sym_1".into(),
+            eak_core::SymbolInstance {
+                id: "sym_1".into(),
+                sheet_id: sheet,
+                component_id: comp,
+                refdes: "U1".into(),
+                value: "X".into(),
+                position: eak_core::Point::mm(0.0, 0.0),
+                rotation: eak_core::Rotation::R0,
+                mirror: false,
+                field_visibility: Default::default(),
+            },
+        );
+        let engine = Engine::in_memory(p);
+        let args = json!({"boards": 5, "offer_max_age_s": 86400, "currency": "USD"});
+        let v = read(&engine, "library_sourcing_report", &args).unwrap();
+        let line = &v["result"]["lines"][0];
+        assert_eq!(line["quantity_needed"], 5);
+        assert_eq!(line["inventory"], "no_offer", "{line}");
+        assert_eq!(line["procurement"], "blocked");
+        assert_eq!(v["result"]["cost"]["state"], "incomplete");
+        assert!(read(&engine, "library_sourcing_report", &json!({"boards": 1})).is_err());
     }
 }
