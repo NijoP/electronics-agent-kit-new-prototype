@@ -496,3 +496,57 @@ fn cli_reads_the_rule_registry_and_the_domain_composition() {
     assert_eq!(composed, ["DRC-024", "DRC-025", "DRC-026"], "{r}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0063 (M4.6) through the real CLI: `eak profile` compiles the design profile from confirmed
+/// values only, stores it as evidence, and a NEEDS_CONFIRMATION value is excluded, never carried.
+#[test]
+fn cli_compiles_a_design_profile_from_confirmed_values_only() {
+    let root = temp_dir("profile");
+    let dir = root.join("profile.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Profile"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["profile"]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["result"]["status"], "BLOCKED", "{r}");
+    assert_eq!(r["result"]["values"], json!([]), "{r}");
+    assert!(r["result"]["evidence_path"].is_string(), "{r}");
+
+    let vin = json!({
+        "path": "supply.input_voltage",
+        "status": "NEEDS_CONFIRMATION",
+        "value": {"kind": "range", "min": 4.5, "nom": 5.0, "max": 5.5, "unit": "V"},
+        "source": {"kind": "client", "reference": "kick-off call"},
+        "owner": "Client PM",
+        "risk_if_wrong": "the input protection is re-selected",
+    });
+    let (code, v) = eak(&dir, &["requirement", "set", "0", &vin.to_string()]);
+    assert_eq!(code, 0, "{v}");
+    let (_, r) = eak(&dir, &["profile"]);
+    let p = &r["result"];
+    assert_eq!(p["revision"], 1, "{r}");
+    assert_eq!(
+        p["values"],
+        json!([]),
+        "a provisional value is never carried: {r}"
+    );
+    let ex = p["excluded"].as_array().unwrap();
+    let e = ex
+        .iter()
+        .find(|e| e["path"] == "supply.input_voltage")
+        .unwrap();
+    assert!(
+        e["reason"].as_str().unwrap().contains("NEEDS_CONFIRMATION"),
+        "{e}"
+    );
+    let (_, g) = eak(&dir, &["call", "run_gates", r#"{"fab_profile":"none"}"#]);
+    let ready = g["result"]["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "requirements_ready")
+        .unwrap()
+        .clone();
+    assert_eq!(ready["state"], "UNKNOWN", "{ready}");
+    assert_eq!(ready["required"], true);
+    let _ = std::fs::remove_dir_all(root);
+}

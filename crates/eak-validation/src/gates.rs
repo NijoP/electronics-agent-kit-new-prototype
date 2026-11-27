@@ -522,6 +522,8 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
     // ADR-0061: the domain composition reads the rule configuration itself; a required rule the
     // project disables is a FAIL here, not a NOT_RUN.
     gates.extend(crate::rules::composition_gates(p));
+    // ADR-0063: readiness of the requirement values the gates rest on.
+    crate::profile::readiness_gates(p, &mut gates);
 
     let blocking: Vec<String> = gates
         .iter()

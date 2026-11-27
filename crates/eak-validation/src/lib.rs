@@ -13,6 +13,7 @@ pub mod holes;
 pub mod mech;
 mod pairs;
 pub mod pin_pad;
+pub mod profile;
 pub mod report;
 pub mod rules;
 pub mod sourcing;
