@@ -132,6 +132,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             courtyard_half_w: 3_500_000,
             courtyard_half_h: 3_000_000,
             body_height: None,
+            antenna_keepout: None,
         },
         pin_map,
         ratings: vec![],

@@ -121,6 +121,7 @@ fn two_pin(
             courtyard_half_w: mm(court.0),
             courtyard_half_h: mm(court.1),
             body_height: Some(mm(height)),
+            antenna_keepout: None,
         },
         ratings,
         model3d: Model3d {
@@ -270,6 +271,7 @@ fn header_1xn(n: usize) -> ComponentDef {
             courtyard_half_w: mm(1.5),
             courtyard_half_h: mm(top + 1.49),
             body_height: Some(mm(8.5)),
+            antenna_keepout: None,
         },
         ratings: vec![],
         model3d: Model3d {
@@ -323,6 +325,7 @@ fn sot23_transistor(
             courtyard_half_w: mm(2.05),
             courtyard_half_h: mm(1.7),
             body_height: Some(mm(1.1)),
+            antenna_keepout: None,
         },
         ratings,
         model3d: Model3d {
@@ -643,6 +646,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(1.5),
             courtyard_half_h: mm(2.8),
             body_height: Some(mm(8.5)),
+            antenna_keepout: None,
         },
         ratings: vec![unverified("current", 3.0, "A")],
         model3d: Model3d {
@@ -690,6 +694,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(3.8),
             courtyard_half_h: mm(4.6),
             body_height: Some(mm(1.8)),
+            antenna_keepout: None,
         },
         ratings: vec![
             unverified("input_voltage_max", 15.0, "V"),
@@ -745,6 +750,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(3.7),
             courtyard_half_h: mm(2.7),
             body_height: Some(mm(1.75)),
+            antenna_keepout: None,
         },
         ratings: vec![unverified("supply_voltage_max", 5.5, "V")],
         model3d: Model3d {
@@ -886,6 +892,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(1.75),
             courtyard_half_h: mm(1.9),
             body_height: Some(mm(1.1)),
+            antenna_keepout: None,
         },
         ratings: vec![
             unverified("input_voltage_max", 6.0, "V"),
@@ -940,6 +947,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(5.8),
             courtyard_half_h: mm(2.6),
             body_height: Some(mm(3.6)),
+            antenna_keepout: None,
         },
         ratings: vec![unverified("load_capacitance", 20e-12, "F")],
         model3d: Model3d {
@@ -990,6 +998,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(2.05),
             courtyard_half_h: mm(1.65),
             body_height: Some(mm(0.8)),
+            antenna_keepout: None,
         },
         ratings: vec![unverified("load_capacitance", 12e-12, "F")],
         model3d: Model3d {
@@ -1038,6 +1047,7 @@ pub fn components() -> Vec<ComponentDef> {
             courtyard_half_w: mm(4.5),
             courtyard_half_h: mm(3.5),
             body_height: Some(mm(5.0)),
+            antenna_keepout: None,
         },
         ratings: vec![
             unverified("voltage_max", 12.0, "V"),
@@ -1236,6 +1246,10 @@ fn board_parts() -> Vec<ComponentDef> {
                 courtyard_half_w: mm(6.85),
                 courtyard_half_h: mm(8.55),
                 body_height: Some(mm(2.4)),
+                // shortcut: None, because only the antenna depth (5.4 mm) is recorded here, not the
+                // module outline it is measured from; set it when the datasheet's outline drawing is
+                // recorded with its section (ADR-0062).
+                antenna_keepout: None,
             },
             ratings: vec![
                 datasheet_rating("supply_voltage_min", 3.0, "V", ESP32_C3_MINI_1_DS),
@@ -1297,6 +1311,7 @@ fn board_parts() -> Vec<ComponentDef> {
                 courtyard_half_w: mm(3.75),
                 courtyard_half_h: mm(2.75),
                 body_height: Some(mm(1.7)),
+                antenna_keepout: None,
             },
             ratings: vec![
                 datasheet_rating("input_voltage_max", 36.0, "V", LMR33630_DS),
@@ -1352,6 +1367,7 @@ fn board_parts() -> Vec<ComponentDef> {
                 courtyard_half_w: mm(1.2),
                 courtyard_half_h: mm(1.0),
                 body_height: Some(mm(0.54)),
+                antenna_keepout: None,
             },
             ratings: vec![
                 datasheet_rating("supply_voltage_min", 1.08, "V", SHT4X_DS),
@@ -1404,6 +1420,7 @@ fn board_parts() -> Vec<ComponentDef> {
                 courtyard_half_w: mm(3.7),
                 courtyard_half_h: mm(2.7),
                 body_height: Some(mm(1.75)),
+                antenna_keepout: None,
             },
             ratings: vec![
                 datasheet_rating("vds_max", 30.0, "V", AO4406A_DS),
@@ -1586,6 +1603,7 @@ fn board_parts() -> Vec<ComponentDef> {
                 courtyard_half_w: mm(5.33),
                 courtyard_half_h: mm(5.15),
                 body_height: Some(mm(13.8)),
+                antenna_keepout: None,
             },
             ratings: vec![
                 datasheet_rating("current", 15.0, "A", MKDS_1715721_DS),
