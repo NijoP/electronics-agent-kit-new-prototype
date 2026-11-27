@@ -62,8 +62,7 @@ pub struct Workspace {
 
 fn action(state: CheckState, severity: Option<Severity>) -> Action {
     match (severity, state) {
-        (Some(Severity::Error), _) => Action::FixDesign,
-        (Some(Severity::Warning), _) => Action::FixDesign,
+        (Some(Severity::Error | Severity::Warning), _) => Action::FixDesign,
         (Some(Severity::Info), _) => Action::Note,
         (None, CheckState::RequiresHumanApproval) => Action::HumanReview,
         (None, CheckState::Disabled) => Action::ReviewDisabledRule,
