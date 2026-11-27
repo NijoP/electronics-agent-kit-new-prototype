@@ -155,7 +155,7 @@ pub fn clearance_cell(voltage_v: f64, cond: ClearanceCondition) -> Cell {
     let name = CONDITIONS
         .iter()
         .find(|(c, _)| *c == cond)
-        .map_or("?", |(_, n)| n);
+        .map_or("?", |(_, n)| *n);
     let v = voltage_v.abs();
     let (column, slope) = ipc::clearance_table(cond);
     for (band, mm) in ipc::CLEARANCE_BANDS_V.iter().zip(column) {
