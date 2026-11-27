@@ -13,6 +13,7 @@ pub mod holes;
 pub mod mech;
 mod pairs;
 pub mod pin_pad;
+mod placement;
 mod planes;
 pub mod report;
 mod rf;

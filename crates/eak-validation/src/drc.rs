@@ -955,6 +955,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let rf_gaps = crate::rf::check(p, items, &mut f);
     // DRC-034: single-ended impedance against the declared class tolerance (M7.9).
     let z0_gaps = crate::z0::check(p, &mut f);
+    // DRC-035: parts on the board (placement quality).
+    let place_gaps = crate::placement::check(p, geo, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
@@ -1007,6 +1009,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.extend(crate::planes::rules());
     rules.extend(crate::rf::rules());
     rules.extend(crate::z0::rules());
+    rules.extend(crate::placement::rules());
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1061,13 +1064,19 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     if let Some(why) = drop_unknown {
         report = report.degrade("DRC-028", CheckState::Unknown, &why);
     }
-    for (rule, why) in z0_gaps.unknown.into_iter().chain(rf_gaps.unknown) {
+    for (rule, why) in z0_gaps
+        .unknown
+        .into_iter()
+        .chain(rf_gaps.unknown)
+        .chain(place_gaps.unknown)
+    {
         report = report.degrade(rule, CheckState::Unknown, &why);
     }
     for (rule, why) in z0_gaps
         .not_applicable
         .into_iter()
         .chain(rf_gaps.not_applicable)
+        .chain(place_gaps.not_applicable)
     {
         report = report.not_applicable(rule, &why);
     }
