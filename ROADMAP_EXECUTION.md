@@ -251,8 +251,10 @@ running, and no destructive task has been performed. Gate state: **open** (M0.3 
   - landed: `docs/research/TRAYCER_REVERSE_ENGINEERING.md` (verbatim scout report; Traycer 4ad190d, REA 6.10.1 MCP handshake verified with 263 tools, EAK 641729a); committed by eak-roadmap in [#147](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/147) · [bf0d17a](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/bf0d17a) (PR CI 5/5 success); main [ci 45869350235](https://github.com/NijoP/electronics-agent-kit-new-prototype/actions/runs/45869350235) pending at 17:45Z
   - limits: **runtime inspection of Traycer's closed Host was not performed** (closed signed binary, account sign-in, laptop limits); REA static analysis covered the desktop preload and IPC contracts only
   - next: reviewer pass; IN REVIEW until firstmate confirms, not `*` before that
-- [ ] M1.2 — Deep Firstmate repository study; `docs/research/FIRSTMATE_REVERSE_ENGINEERING.md` · `NOT STARTED` · unassigned · deps: M0.1
-  - gap: no PR or main CI evidence yet · blocker: deps M0.1; no owner
+- [ ] M1.2 — Deep Firstmate repository study; `docs/research/FIRSTMATE_REVERSE_ENGINEERING.md` · `IMPLEMENTED - NOT VERIFIED` · ux-docs · deps: M0.1
+  - open: PR not yet opened (branch `fm/ux-docs-m12`): `docs/research/FIRSTMATE_REVERSE_ENGINEERING.md` (Firstmate `b119e42` read-only, EAK e0822c0; roles, briefs, worktrees, status and wake model, delivery modes, backlog, recovery, ledger; EAK adaptation per brief §6.1–§6.3; clean-room)
+  - limits: documentation and script headers only; no Firstmate script or test was run
+  - gap: review, merge and main CI; not `*` before firstmate confirms it
 - [ ] M1.3 — DESK workflow/domain study; `docs/research/DESK_TO_EAK_DOMAIN_WORKFLOW.md` · `IN REVIEW` · eak-desk-study · deps: M0.1
   - landed: `docs/research/DESK_TO_EAK_DOMAIN_WORKFLOW.md` (verbatim scout report; DESK `main` 9e44e7c read-only, EAK 500e938); committed by eak-roadmap in [#146](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/146) · [3fdaea3](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/3fdaea3); main [ci 45866314914](https://github.com/NijoP/electronics-agent-kit-new-prototype/actions/runs/45866314914) success
   - limits: no DESK or EAK test was run; IPC-2221B/IEC 60664-1 readings in its §4.3 still need checking against the standard text
@@ -650,7 +652,7 @@ explicit, and the product completes its supported workflow reliably. Gate state:
 |---|---|---|---|
 | D1 | `ROADMAP_EXECUTION.md` | CI VERIFIED (#144) | M0.2 |
 | D2 | `docs/research/TRAYCER_REVERSE_ENGINEERING.md` | IN REVIEW (committed; reviewer pass pending) | M1.1 |
-| D3 | `docs/research/FIRSTMATE_REVERSE_ENGINEERING.md` | NOT STARTED | M1.2 |
+| D3 | `docs/research/FIRSTMATE_REVERSE_ENGINEERING.md` | IMPLEMENTED - NOT VERIFIED (PR not yet opened) | M1.2 |
 | D4 | `docs/research/DESK_TO_EAK_DOMAIN_WORKFLOW.md` | IN REVIEW (committed; reviewer pass pending) | M1.3 |
 | D5 | `docs/product/EAK_PRODUCT_ARCHITECTURE.md` | NOT STARTED | M1.5 |
 | D6 | `docs/product/EAK_AGENT_WORKSPACE_SPEC.md` | NOT STARTED | M1.5, M2.1 |
