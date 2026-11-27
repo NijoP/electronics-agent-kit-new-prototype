@@ -11,6 +11,7 @@ use eak_library::selection::{self, EvalContext, FamilyRequirement};
 use eak_library::sources::local::{ListFormat, LocalListSource, MAX_FILE_BYTES};
 use eak_library::sources::BuiltinSource;
 use eak_library::{LcscSlot, Part, PartKey, PartSource, SourceStatus};
+use eak_manufacturing::assembly;
 use eak_runtime::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -79,7 +80,7 @@ pub fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "library_sourcing_report",
-            "Sourcing report of the current revision's BOM (M5.9): per line the needed quantity (line quantity × boards), every offer with its source, retrieval time and freshness under offer_max_age_s, the inventory state (covered, short, out of stock, stock not stated, stale only, no offer, not found), covering sources, named alternates, lifecycle wording, and a procurement status: ready only with two fresh covering sources and no end-of-life wording, at risk with one, blocked otherwise. Never claims availability without a fresh covering offer.",
+            "Sourcing report of the current revision's BOM (M5.9): per line the needed quantity (line quantity × boards), every offer with its source, retrieval time and freshness under offer_max_age_s, the inventory state (covered, short, out of stock, stock not stated, stale only, no offer, not found), covering sources, named alternates, lifecycle wording, and a procurement status: ready only with two fresh covering sources and no end-of-life wording, at risk with one, blocked otherwise. Never claims availability without a fresh covering offer. Each line also carries its assembly class (M5.3) from the project's assembly records (user-attested or imported from a parts-library file the user obtained), matched by LCSC number; without a matching record the class is unknown, never inferred.",
             obj(
                 json!({
                     "boards": {"type": "integer", "minimum": 1},
@@ -339,13 +340,19 @@ pub fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, String> 
                     }
                 }
             }
-            to_json(&procurement::sourcing_report(
+            let mut report = procurement::sourcing_report(
                 engine.project(),
                 &sources.all(),
                 &alternates,
                 &policy,
                 now,
-            ))?
+            );
+            let records = engine
+                .dir()
+                .map(|d| assembly::read_records(&d.join("sourcing")))
+                .unwrap_or_default();
+            procurement::map_assembly(&mut report, engine.project(), &records);
+            to_json(&report)?
         }
         other => return Err(format!("no library tool named {other}")),
     };
@@ -456,6 +463,8 @@ mod tests {
         assert_eq!(line["inventory"], "no_offer", "{line}");
         assert_eq!(line["procurement"], "blocked");
         assert_eq!(v["result"]["cost"]["state"], "incomplete");
+        assert_eq!(line["assembly"]["class"], "unknown", "{line}");
+        assert_eq!(v["result"]["assembly_provider"]["state"], "no_data");
         assert!(read(&engine, "library_sourcing_report", &json!({"boards": 1})).is_err());
     }
 }
