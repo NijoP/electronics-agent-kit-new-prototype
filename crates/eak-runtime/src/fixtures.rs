@@ -245,6 +245,7 @@ pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<St
 /// - 25 µm via plating (DRC-027);
 /// - 25 °C ambient and a 0.1 V allowed drop on every non-reference copper net (DRC-028).
 /// - a 2 mm largest decoupling-capacitor distance (DRC-036, ADR-0063).
+/// - a 5 mm largest stitching-via spacing (DRC-037, ADR-0064).
 ///
 /// Declared values are kept.
 pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
@@ -324,6 +325,7 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         || c.ambient_temp_c.is_none()
         || drops != c.net_max_drop_v
         || c.decap_max_distance.is_none()
+        || c.stitch_max_spacing.is_none()
     {
         let inputs = C::SetEngineeringInputs {
             ambient_temp_c: c.ambient_temp_c.or(Some(25.0)),
@@ -336,6 +338,8 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
             plane_min_neck_width: None,
             // Fixture design input (test data, ADR-0063): decoupling within 2 mm of its IC pad.
             decap_max_distance: Some(c.decap_max_distance.or(Some(2_000_000))),
+            // Fixture design input (test data, ADR-0064): a via within 5 mm of overlapping pours.
+            stitch_max_spacing: Some(c.stitch_max_spacing.or(Some(5_000_000))),
         };
         b.run(inputs)?;
     }

@@ -56,6 +56,8 @@
 //! * v13 → v14 (ADR-0063): `constraints.decap_max_distance` (largest decoupling-capacitor distance) is
 //!   new and absent means undeclared: DRC-036 is UNKNOWN, never PASS. Only the version number
 //!   changes; a v14 file is refused by v13 builds, which would silently drop the declared limit.
+//! * v14 → v15 (ADR-0064): `constraints.stitch_max_spacing` (largest stitching-via spacing) is new and
+//!   absent means undeclared: DRC-037 is UNKNOWN, never PASS. Only the version number changes.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -88,9 +90,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v13 → v14 only add optional data: the version number is all that changes.
-    if found <= 13 {
-        raw["schema_version"] = Value::from(14);
+    // v6 → v7 up to v14 → v15 only add optional data: the version number is all that changes.
+    if found <= 14 {
+        raw["schema_version"] = Value::from(15);
     }
     Ok(raw)
 }
@@ -879,6 +881,31 @@ mod tests {
             panic!("integrity must refuse the requirement record");
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    /// v14 → v15 (ADR-0064): a v14 file loads with no stitching spacing, a declared one
+    /// round-trips, and a non-positive one fails integrity.
+    #[test]
+    fn v15_stitch_spacing_migrates_and_round_trips() {
+        let plain = Project::new("v14-board");
+        let mut v: Value = serde_json::from_str(&to_json(&plain)).unwrap();
+        v["schema_version"] = Value::from(14);
+        let p = from_json(&v.to_string()).expect("a v14 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert_eq!(p, plain);
+        let mut q = Project::new("v15-board");
+        q.constraints.stitch_max_spacing = Some(5_000_000);
+        let json = to_json(&q);
+        assert!(json.contains("\"stitch_max_spacing\": 5000000"), "{json}");
+        assert_eq!(from_json(&json).expect("a v15 project loads"), q);
+        q.constraints.stitch_max_spacing = Some(-1);
+        let problems = crate::integrity::check(&q);
+        assert!(
+            problems
+                .iter()
+                .any(|e| e.contains("stitching via spacing must be positive")),
+            "{problems:?}"
+        );
     }
 
     /// v13 → v14 (ADR-0063): a v13 file loads with no decoupling distance, a declared one

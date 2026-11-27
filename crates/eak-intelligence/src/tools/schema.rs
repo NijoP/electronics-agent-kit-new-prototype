@@ -485,7 +485,15 @@ pub fn engineering_inputs() -> Value {
             ),
             (
                 "decap_max_distance",
-                nullable(nm("largest distance from a decoupling capacitor to its IC supply pad")),
+                nullable(nm(
+                    "largest distance from a decoupling capacitor to its IC supply pad",
+                )),
+            ),
+            (
+                "stitch_max_spacing",
+                nullable(nm(
+                    "largest distance from overlapping same-net zone fills to a via of the net",
+                )),
             ),
         ],
         &[],

@@ -72,6 +72,7 @@ fn only_insulation(ins: Option<Insulation>) -> C {
         return_via_max_distance: None,
         plane_min_neck_width: None,
         decap_max_distance: None,
+        stitch_max_spacing: None,
     }
 }
 
@@ -183,6 +184,7 @@ fn via_spans_and_engineering_inputs_are_validated_and_survive_save() {
             return_via_max_distance: None,
             plane_min_neck_width: None,
             decap_max_distance: None,
+            stitch_max_spacing: None,
         },
     );
     ok(

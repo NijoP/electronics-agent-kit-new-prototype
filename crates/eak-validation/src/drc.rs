@@ -959,6 +959,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let place_gaps = crate::placement::check(p, geo, &mut f);
     // DRC-036: decoupling capacitors near their IC supply pads.
     let decap_gaps = crate::placement::decoupling(p, &mut f);
+    // DRC-037: stitching vias between overlapping same-net pours (M7.10).
+    let stitch_gaps = crate::stitching::check(p, geo, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
@@ -1012,6 +1014,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.extend(crate::rf::rules());
     rules.extend(crate::z0::rules());
     rules.extend(crate::placement::rules());
+    rules.extend(crate::stitching::rules());
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1072,6 +1075,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .chain(rf_gaps.unknown)
         .chain(place_gaps.unknown)
         .chain(decap_gaps.unknown)
+        .chain(stitch_gaps.unknown)
     {
         report = report.degrade(rule, CheckState::Unknown, &why);
     }
@@ -1081,6 +1085,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .chain(rf_gaps.not_applicable)
         .chain(place_gaps.not_applicable)
         .chain(decap_gaps.not_applicable)
+        .chain(stitch_gaps.not_applicable)
     {
         report = report.not_applicable(rule, &why);
     }
