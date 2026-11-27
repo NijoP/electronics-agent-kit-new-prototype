@@ -18,9 +18,9 @@ use eak_core::Project;
 use serde::Serialize;
 
 /// DRC rules that check an electrical property (the rest are geometry, fabrication or legend).
-pub const ELECTRICAL_DRC: [&str; 11] = [
-    "DRC-002", "DRC-003", "DRC-008", "DRC-010", "DRC-014", "DRC-018", "DRC-024", "DRC-025",
-    "DRC-026", "DRC-027", "DRC-028",
+pub const ELECTRICAL_DRC: [&str; 12] = [
+    "DRC-002", "DRC-003", "DRC-004", "DRC-008", "DRC-010", "DRC-014", "DRC-018", "DRC-024",
+    "DRC-025", "DRC-026", "DRC-027", "DRC-028",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

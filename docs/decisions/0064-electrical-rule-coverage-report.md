@@ -10,7 +10,7 @@
 ## Decision
 - **`eak_validation::coverage::electrical(p)`** returns one row per electrical concern, bound to
   the revision and input hash:
-  - every ERC rule, and the electrical DRC rules `ELECTRICAL_DRC` (DRC-002, 003, 008, 010, 014,
+  - every ERC rule, and the electrical DRC rules `ELECTRICAL_DRC` (DRC-002, 003, 004, 008, 010, 014,
     018, 024-028), as `EVALUATED` with the report's state and reason, the rule's source and its
     source state (ADR-0061). A rule the report does not state is UNKNOWN;
   - a `NOT_IMPLEMENTED` row for every item of the ERC and DRC `not_implemented` lists, and for
