@@ -451,3 +451,23 @@ fn cli_records_requirements_and_an_agent_never_confirms_them() {
     assert_eq!(usb["source"]["kind"], "calculation", "{r}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0071 (M9.1) through the real CLI: the simulation status carries the documented model
+/// scope, and its results are never verification evidence. Runs without ngspice.
+#[test]
+fn cli_reports_the_simulation_model_scope() {
+    let root = temp_dir("simscope");
+    let dir = root.join("sim.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Sim"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "simulation_status"]);
+    assert_eq!(code, 0, "{r}");
+    let s = &r["result"]["scope"];
+    assert_eq!(s["elements"].as_array().unwrap().len(), 7, "{r}");
+    assert!(s["evidence_status"]
+        .as_str()
+        .unwrap()
+        .contains("never verification evidence"));
+    assert!(!s["not_supported"].as_array().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
