@@ -605,7 +605,9 @@ fn pin_numbers(s: &str) -> Option<Vec<String>> {
             return None;
         }
         let dash = part.split_once(['-', '\u{2013}']).and_then(|(a, b)| {
-            Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+            let a = a.trim().parse::<u32>().ok();
+            let b = b.trim().parse::<u32>().ok();
+            a.zip(b)
         });
         if let Some((a, b)) = dash {
             if a >= b || b - a > 64 {
