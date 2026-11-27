@@ -133,6 +133,8 @@ Baseline: `origin/main` at `afd9351`. Rows for the workspace shell, menus, tabs,
 | Fail-closed engineering gates (`run_gates`, release blocking) | code-reviewed only | `eak-validation/src/gates.rs`, ADR-0021; tests written, never run |
 | Multi-domain engineering model (`intel_*`, `intelligence_summary`) | code-reviewed only | `eak-intelligence/src/systems/`, ADR-0028; tests written, never run |
 | Copper/power engineering (explicit-input trace width, voltage drop, rail drop, return path) | code-reviewed only | `eak-engineering/src/power.rs`; tests written, never run |
+| DC voltage drop on the routed copper (DRC-028, #143) | integ (CI on main `c1d666b`, ci 45921705426) | `eak-engineering/src/pathres.rs` resistor network (tracks, via barrels, pads), `eak-validation/tests/voltage_drop.rs` (PASS/FAIL/UNKNOWN per missing input, gate). A net with a copper pour is UNKNOWN: pour conduction is not modelled |
+| Requirement record, conflicts, intake panel and deterministic domain classifier (M4.1–M4.3, ADR-0057/0060, schema v11) | desktop (CI vitest/Rust + ui-evidence `m4-requirements.json`, main `e0822c0`) | `eak-core/src/requirements.rs`, `eak-engineering/src/domain.rs`, `RequirementsPanel.tsx`, `eak-runtime/tests/requirements.rs`. Readiness is advisory; no rules per domain class yet (M4.4) |
 
 ## Part 10: optional AI infrastructure (no assistant UI)
 
@@ -141,6 +143,7 @@ Baseline: `origin/main` at `afd9351`. Rows for the workspace shell, menus, tabs,
 | Agent loop with typed tools and approvals | integ | `eak-intelligence/tests/agent.rs` (scripted provider; no live model) |
 | Provider adaptor and OS-keyring keys | integ | `apps/desktop/src-tauri/tests/models.rs`, `eak-intelligence/tests/adaptor_http.rs` (loopback HTTP) |
 | Domain classification panel | unit | `DomainPanel.test.tsx`; `eak-intelligence/tests/domain.rs` |
+| Agents workspace and durable sessions (M2.1/M2.2, ADR-0058) | desktop (CI vitest/Rust + ui-evidence `m2-agents.json`, main `74a8063`) | `src/agents/`, `workspaces/agents.workspace.tsx`, `crates/eak-agents/src/sessions.rs`. Claude Code and Codex adapters tested against fake binaries only; OpenCode, Gemini CLI and Kimi Code are detected only (Gemini and Kimi sign-in reported unknown, #160). No sending to a session, interrupt or resume |
 | Assistant panel (removed) | removed | The chat-style panel `shell/AiPanel.tsx` was removed in the IDE shell (#49); EAK is not an assistant UI. Agents work through the terminal workspace and the engineering harness (`docs/AGENT_HARNESS.md`). Model-provider settings, typed agent tools and approvals stay as optional infrastructure |
 
 ## Part 11: simulation and manufacturing
@@ -159,7 +162,7 @@ Baseline: `origin/main` at `afd9351`. Rows for the workspace shell, menus, tabs,
 |---|---|
 | Level 1, Rust engineering tests | in place (see `TEST_RESULTS.md`) |
 | Level 2, frontend interaction tests (jsdom) | in place (vitest in the CI `linux` job on every push) |
-| Level 3, real desktop tests | in place: CI `ui-evidence` workflow, 29 scenarios on Linux under Xvfb (debug Tauri app, real X input, screenshots, red on any failed row; `docs/qa/UI_EVIDENCE.md`). Not run on Windows or macOS, not on real hardware. Not yet driven by hand in a real window: board outline, via and zone drawing, a routed track, auto-route and the New project dialog (slice F6) |
+| Level 3, real desktop tests | in place: CI `ui-evidence` workflow, 38 scenarios on Linux (count at `e0822c0`) under Xvfb (debug Tauri app, real X input, screenshots, red on any failed row; `docs/qa/UI_EVIDENCE.md`). Not run on Windows or macOS, not on real hardware. Not yet driven by hand in a real window: board outline, via and zone drawing, a routed track, auto-route and the New project dialog (slice F6) |
 
 ## Change log of this matrix
 
@@ -179,3 +182,4 @@ Baseline: `origin/main` at `afd9351`. Rows for the workspace shell, menus, tabs,
 | 2026-11-16 | Optional one-way "Import from KiCad" converter (KiCad text files into EAK-native definitions; EAK never needs KiCad, its libraries or its formats at runtime) (`eak-core/src/kicad_import.rs`: pin/pad mapping, duplicate rejection, counted unsupported elements, per-record notes), pin/pad mapping check (`pinmap.rs`) and a SyncSchematicToPcb gate that refuses to stage a footprint with a blocking mapping and reports it: static-review only, test source added, not runtime verified; not yet exposed in the desktop |
 | 2026-11-16 | Library catalogue on the desktop (`libcatalog.rs`: built-in, project, personal and imported libraries as libmeta manifests with version, licence, source, content hash; typed IPC `library_catalog` / `library_set_enabled` registered in the command list; disabled libraries hidden from search and placement via `libstore::all_defs`; `LibraryManager.tsx` mounted in the library panel): static-review only, unit test source for the pure helpers added, no frontend test yet, not runtime verified |
 | 2026-11-26 | Phase 1 definition-of-done slice F11 (docs truth pass): Level 3 is in place (CI ui-evidence, 29 scenarios); Phase 1 rows that cite a ui-evidence scenario are **desktop**; stale "CI pending" labels, the ECO partial-apply and C4 dialog-wiring notes, the "IR has no arc" outline note and the static inventory-gate note corrected; the C4 and ECO rows that sat above the title moved into Part 6 and a duplicate "Footprints from schematic sync" row removed | `STATUS.md`, `.github/workflows/ui-evidence.yml` |
+| 2026-11-27 | Docs reconciliation at `e0822c0` (ux-docs): rows added for DRC-028 voltage drop (#143), requirements/intake/domain classifier (#145, #157) and the Agents workspace (#152, #159, #160); Level 3 count 29 → 38 scenarios | `ROADMAP_EXECUTION.md` §9, main ci 45921705426, 45924997381, ui-evidence 45924997271 |
