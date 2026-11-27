@@ -951,6 +951,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let drop_unknown = voltage_drop(p, &mut f);
     // DRC-029..032: reference planes of declared high-speed nets, plane islands (M7.6).
     let plane_gaps = crate::planes::check(p, geo, &mut f);
+    // DRC-033: antenna parts have a declared keep-out region (M7.8).
+    let rf_gaps = crate::rf::check(p);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
@@ -1001,6 +1003,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         pathres::SOURCE_PATH,
     ));
     rules.extend(crate::planes::rules());
+    rules.extend(crate::rf::rules());
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1054,6 +1057,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
     if let Some(why) = drop_unknown {
         report = report.degrade("DRC-028", CheckState::Unknown, &why);
+    }
+    for (rule, why) in rf_gaps.unknown {
+        report = report.degrade(rule, CheckState::Unknown, &why);
+    }
+    for (rule, why) in rf_gaps.not_applicable {
+        report = report.not_applicable(rule, &why);
     }
     for (rule, why) in plane_gaps.unknown {
         report = report.degrade(rule, CheckState::Unknown, &why);
