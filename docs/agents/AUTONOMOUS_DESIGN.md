@@ -147,9 +147,14 @@ typed data. Each step names the EAK gate that checks it; a constraint whose `eva
 * **S7-S8 pins and intent.** Read pins with `get_component`. Give each plan an intent:
   `"intent": {"connections": [{"net": "VIN", "pins": ["U1.2", "J1.1"]}]}`. Plans that name a pin
   that does not exist on an existing symbol are refused.
-* **S11-S12 read-back.** `design_validate` rebuilds the netlist from EAK-IR and reports
-  `intent-mismatch:U1.2` (with the `LabelPin` fix), `intent-part-missing:U1`,
-  `pin-not-on-component:U1.9`.
+* **S11-S12 read-back.** `design_validate` rebuilds the netlist from EAK-IR and compares it with
+  the intent pin by pin, in both directions: `intent-mismatch:U1.2` (with the `LabelPin` fix),
+  `intent-part-missing:U1`, `pin-not-on-component:U1.9`, `intent-malformed-pin:U1`, `intent-net-short:SDA` (one read-back
+  net carries two intended nets), `intent-net-split:VIN` (one intended net reads back as several
+  nets or no net) and the warning `intent-unlisted-pin:R3.1` (a pin on an intended net that the
+  intent does not list). `intent_check.status` is `pass` only when every connected pin is intended
+  and verified, `incomplete` when connected pins are unlisted (`unlisted_connected_pins`), `fail`
+  on any intent error and `unknown` when no intent is declared. Net identity is by name.
 * **S5-S6 components.** Validate lists every placed part's MPN, datasheet and derated ratings
   against the spec rails on its nets: capacitors at most 50 % of rated voltage (assumes MLCC),
   inductors/MOSFETs/diodes at most 75 % of rated current, other parts at most 80 % of rated voltage.
