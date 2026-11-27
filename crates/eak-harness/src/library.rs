@@ -6,6 +6,7 @@
 //! path), and the LCSC slot, which is reported as not connected and never called. Nothing here
 //! changes the project; a chosen part enters it only through a design command.
 
+use eak_library::datasheet;
 use eak_library::procurement::{self, SourcingPolicy};
 use eak_library::selection::{self, EvalContext, FamilyRequirement};
 use eak_library::sources::local::{ListFormat, LocalListSource, MAX_FILE_BYTES};
@@ -90,6 +91,19 @@ pub fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
                     "part_list_path": list,
                 }),
                 &["boards", "offer_max_age_s"],
+            ),
+        ),
+        (
+            "library_datasheet_extract",
+            "Datasheet ingestion (M5.4): read parameter-table rows from a datasheet's extracted text (absolute path to a .txt file the user produced, form feed = page break; PDFs are not parsed) into values with limit class (absolute maximum, recommended operating, characteristic) from the section heading, statistic (min/typ/max) from the header column the number sits under, unit, conditions, page, section, line, the row text, the document SHA-256 and a confidence (high, or medium with the weaker cue named). Rows whose class, statistic or unit cannot be told are listed as skipped with the reason. Every value is extracted automatically and unverified, never a design-grade limit until a person checks the cited page. Writes nothing.",
+            obj(
+                json!({
+                    "text_path": s("absolute path of the extracted text (.txt)"),
+                    "manufacturer": s("manufacturer of the documented part"),
+                    "mpn": s("optional part number the document covers"),
+                    "revision": s("optional document revision label"),
+                }),
+                &["text_path", "manufacturer"],
             ),
         ),
     ]
@@ -261,7 +275,56 @@ fn one_ref(args: &Value, k: &str) -> Result<PartRef, String> {
     serde_json::from_value(v).map_err(|e| format!("{k}: {e}"))
 }
 
+/// `library_datasheet_extract`: read the extracted text the user named and return the extraction.
+fn datasheet_extract(args: &Value) -> Result<Value, String> {
+    let text_path = args
+        .get("text_path")
+        .and_then(Value::as_str)
+        .ok_or("text_path is required")?;
+    let p = Path::new(text_path);
+    if !p.is_absolute() {
+        return Err(format!("text_path must be absolute, got {text_path:?}"));
+    }
+    if !p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+    {
+        return Err(format!(
+            "text_path must be extracted text ending in .txt (PDFs are not parsed): {text_path}"
+        ));
+    }
+    let size = std::fs::metadata(p)
+        .map_err(|e| format!("{text_path}: {e}"))?
+        .len();
+    if size > datasheet::MAX_TEXT_BYTES as u64 {
+        return Err(format!(
+            "{text_path} is larger than {} bytes",
+            datasheet::MAX_TEXT_BYTES
+        ));
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("{text_path}: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{text_path} is not UTF-8 text"))?;
+    let opt = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(String::from)
+    };
+    let meta = datasheet::DocumentMeta {
+        manufacturer: opt("manufacturer").ok_or("manufacturer is required")?,
+        mpn: opt("mpn"),
+        revision: opt("revision"),
+    };
+    let x = datasheet::extract(&text, &meta)?;
+    Ok(json!({"result": to_json(&x)?, "text_path": text_path}))
+}
+
 pub fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, String> {
+    if name == "library_datasheet_extract" {
+        return datasheet_extract(args);
+    }
     let now = now_s();
     let sources = Sources::open(args, now)?;
     let result = match name {
@@ -370,7 +433,7 @@ mod tests {
     #[test]
     fn every_library_tool_is_named_and_has_an_object_schema() {
         let specs = tool_specs();
-        assert_eq!(specs.len(), 4);
+        assert_eq!(specs.len(), 5);
         for (name, _, schema) in specs {
             assert!(name.starts_with("library_"));
             assert_eq!(schema["type"], "object");
@@ -466,5 +529,34 @@ mod tests {
         assert_eq!(line["assembly"]["class"], "unknown", "{line}");
         assert_eq!(v["result"]["assembly_provider"]["state"], "no_data");
         assert!(read(&engine, "library_sourcing_report", &json!({"boards": 1})).is_err());
+    }
+
+    #[test]
+    fn datasheet_extract_reads_a_text_file_and_refuses_other_inputs() {
+        let dir = std::env::temp_dir().join(format!("eak-harness-ds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ex.txt");
+        // Synthetic text written for this test.
+        let text = format!(
+            "Absolute Maximum Ratings\n{:40}MIN       MAX       UNIT\n{:<24}{:<16}-0.3      6.5       V\n",
+            "", "Input voltage", "VIN"
+        );
+        std::fs::write(&path, text).unwrap();
+        let engine = Engine::in_memory(eak_core::Project::new("ds"));
+        let args = json!({"text_path": path.to_string_lossy(), "manufacturer": "Example Semi"});
+        let v = read(&engine, "library_datasheet_extract", &args).unwrap();
+        let vals = v["result"]["values"].as_array().unwrap();
+        assert_eq!(vals.len(), 2, "{v}");
+        assert_eq!(vals[1]["value"]["statistic"], "max");
+        assert_eq!(vals[1]["value"]["value"], 6.5);
+        assert_eq!(vals[1]["value"]["extraction"]["how"], "extracted_auto");
+        assert_eq!(vals[1]["value"]["source"]["page"], 1);
+        let bad = json!({"text_path": "ex.txt", "manufacturer": "M"});
+        assert!(read(&engine, "library_datasheet_extract", &bad).is_err());
+        let pdf = json!({"text_path": dir.join("ex.pdf").to_string_lossy(), "manufacturer": "M"});
+        assert!(read(&engine, "library_datasheet_extract", &pdf).is_err());
+        let no_maker = json!({"text_path": path.to_string_lossy()});
+        assert!(read(&engine, "library_datasheet_extract", &no_maker).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

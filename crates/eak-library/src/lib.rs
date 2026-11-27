@@ -15,6 +15,8 @@
 //! * `selection` – role-driven candidate search against typed criteria, candidate comparison,
 //!   and alternative / equivalence checks; an unstated or unreviewed value is unknown, never a
 //!   pass (M5.1, M5.6, M5.7).
+//! * `datasheet` – parameter-table rows from a datasheet's extracted text into typed values with
+//!   page, section, line, confidence and skipped rows with the reason (M5.4).
 //! * `procurement` – sourcing report per BOM line: offer freshness, inventory state, second
 //!   source and a procurement status that is never "available" without a fresh covering offer
 //!   (M5.9).
@@ -31,6 +33,7 @@
 //! (`UpsertComponentDefinition`) in the layers above. Nothing here is verified by import or by
 //! being stored.
 
+pub mod datasheet;
 pub mod db;
 pub mod kicad;
 pub mod kicad_lib;
