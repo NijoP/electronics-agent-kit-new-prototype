@@ -50,4 +50,7 @@ pub use selection::{
     Verdict,
 };
 pub use source::{resolve, PartQuery, PartSource, Resolution, SourceStatus};
-pub use sources::{lcsc::LcscSlot, local::LocalListSource};
+pub use sources::{
+    lcsc::{LcscSlot, LcscSource},
+    local::LocalListSource,
+};
