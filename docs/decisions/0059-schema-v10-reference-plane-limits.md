@@ -4,7 +4,7 @@
   M7.6: the two fields are additive, optional and serde-default, and are set with
   `SetEngineeringInputs`).
 - **Context:** M7.6 adds reference-plane checks on the shared board geometry (ADR-0052):
-  - DRC-030 asks whether a declared high-speed layer change has a return via of its reference net
+  - DRC-031 asks whether a declared high-speed layer change has a return via of its reference net
     "within a declared distance";
   - the plane connectivity check asks whether a plane zone's fill has a neck narrower than a
     declared width.
@@ -20,7 +20,7 @@ Two new `eak_core::Constraints` fields. Both are `#[serde(default)]` and left ou
 
 | Field | Type | Meaning when absent |
 |---|---|---|
-| `return_via_max_distance` | `Option<Nm>` | not declared: a return via that is present leaves DRC-030 UNKNOWN, naming the missing distance (never PASS) |
+| `return_via_max_distance` | `Option<Nm>` | not declared: a return via that is present leaves DRC-031 UNKNOWN, naming the missing distance (never PASS) |
 | `plane_min_neck_width` | `Option<Nm>` | not declared: the plane neck check is UNKNOWN, naming the missing width (never PASS) |
 
 - **Command.** `SetEngineeringInputs` gains `return_via_max_distance` and `plane_min_neck_width`
@@ -46,7 +46,7 @@ Two new `eak_core::Constraints` fields. Both are `#[serde(default)]` and left ou
   (ADR-0055).
 
 ## Consequences
-- DRC-030 compares the distance from each high-speed via to the nearest return via joining both
+- DRC-031 compares the distance from each high-speed via to the nearest return via joining both
   reference planes with `return_via_max_distance`. The plane check measures necks against
   `plane_min_neck_width`. Both stay UNKNOWN while their limit is undeclared, and manufacturing
   release stays blocked on them, as for every UNKNOWN rule.

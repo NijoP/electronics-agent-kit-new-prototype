@@ -1140,10 +1140,10 @@ pub struct Constraints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enclosure: Option<Enclosure>,
     /// Largest distance from a declared high-speed layer change to the return via joining its
-    /// reference planes (schema v10, ADR-0059; DRC-030).
+    /// reference planes (schema v10, ADR-0059; DRC-031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_via_max_distance: Option<Nm>,
-    /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-031).
+    /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
 }
@@ -1164,7 +1164,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 25),
-    ("DRC", 28),
+    ("DRC", 32),
     ("DFM", 10),
     ("MECH", 4),
     ("SRC", 12),
