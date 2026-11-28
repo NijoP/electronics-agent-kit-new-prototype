@@ -81,6 +81,30 @@ export interface ProposalRecord {
   status: ProposalStatus;
 }
 
+/** A release gate's state (ADR-0021); NOT_RUN and UNKNOWN are not a pass. */
+export type GateState = "PASS" | "FAIL" | "UNKNOWN" | "NOT_RUN";
+/** One gate whose state the selection changes (built-in fabrication profile, ADR-0070). */
+export interface GateChange {
+  id: string;
+  required: boolean;
+  before: GateState;
+  after: GateState;
+  reasons: string[];
+}
+/** EAK's own verdict on the selection, recomputed on a copy, never the agent's (M8.9, ADR-0070). */
+export type VerificationState = "REGRESSES" | "NO_REGRESSION_FOUND" | "NOT_VERIFIED";
+export interface Verification {
+  state: VerificationState;
+  reasons: string[];
+  basis: string;
+}
+/** The verdict in words. No regression found is not a pass and is never worded as one. */
+export const VERDICT_TEXT: Record<VerificationState, string> = {
+  REGRESSES: "Regresses: the checked steps make the design worse",
+  NO_REGRESSION_FOUND: "No regression found by EAK's implemented checks (not a proof the proposal is correct)",
+  NOT_VERIFIED: "Not verified: EAK could not check this selection",
+};
+
 /** EAK's review of a selection (`proposal::Review`). */
 export interface ProposalReview {
   proposal: ProposalRecord;
@@ -90,6 +114,9 @@ export interface ProposalReview {
   steps: StepEffect[];
   changes: EngineChange[];
   checks: CheckDelta[];
+  /** Gates whose state differs between the project and the copy. */
+  gates: GateChange[];
+  verification: Verification;
   evidence: Evidence[];
   /** Why the selection cannot be applied as it stands. */
   problem: string | null;

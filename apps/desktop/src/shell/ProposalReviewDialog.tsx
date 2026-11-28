@@ -1,7 +1,9 @@
 // Agent proposal review (slice S9, ADR-0051), the generalised form of the Update PCB review
 // (EcoPreviewDialog): an agent session in propose mode stores its edits as a proposal and the
 // project does not change. This dialog lists the project's proposals and shows EAK's review of
-// one: every change grouped by the object it touches (part, net, footprint, rule…) with a checkbox
+// one: EAK's own verdict on the checked steps (M8.9: regresses, no regression found, not verified;
+// never a pass) with the gates they change, every change grouped by the object it touches (part, net,
+// footprint, rule…) with a checkbox
 // per change, ERC and DRC counts before and after on a copy, and evidence labels. A step (one typed
 // command) is the smallest unit Apply can leave out, so checking a row checks its step, and steps
 // that use an object another step creates go together. Every selection change asks EAK to review
@@ -18,6 +20,7 @@ import {
   proposalApplyState,
   selectionArg,
   toggleStep,
+  VERDICT_TEXT,
   type ApplyOutcome,
   type ProposalGroupBy,
   type ProposalReview,
@@ -111,6 +114,8 @@ export function ProposalReviewDialog({ revision, initialId, busy, onApplied, onC
   const groups = groupProposalRows(rows, steps, by);
   const state = proposalApplyState(review && review.proposal.id === id ? review : null, chosen, reviewing);
   const open = review?.proposal.status === "open" || review?.proposal.status === "ready";
+  // The problem is shown once, in the reason line under the review; the verdict points to it.
+  const verdictReasons = review ? review.verification.reasons.filter((r) => r !== review.problem) : [];
   const off = busy || working;
 
   const apply = async () => {
@@ -222,6 +227,43 @@ export function ProposalReviewDialog({ revision, initialId, busy, onApplied, onC
                 }}
               />
             )}
+            <section className="proposal-verdict" aria-label="EAK verification" data-state={review.verification.state}>
+              <h4>EAK verification {reviewing ? "(reviewing…)" : ""}</h4>
+              <p>
+                <strong>{VERDICT_TEXT[review.verification.state]}</strong>
+                {review.problem && review.verification.reasons.includes(review.problem) ? " (the reason is below)" : ""}
+              </p>
+              {verdictReasons.length > 0 && (
+                <ul aria-label="Verification reasons">
+                  {verdictReasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              )}
+              {review.gates.length > 0 && (
+                <table className="eco-table" aria-label="Gates on a copy">
+                  <thead>
+                    <tr>
+                      <th scope="col">Gate</th>
+                      <th scope="col">Required</th>
+                      <th scope="col">Before → after</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {review.gates.map((g) => (
+                      <tr key={g.id} data-gate={g.id} data-after={g.after} title={g.reasons.join("\n") || undefined}>
+                        <td>{g.id}</td>
+                        <td>{g.required ? "required" : "advisory"}</td>
+                        <td>
+                          {g.before} → {g.after}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <p className="muted">Basis: {review.verification.basis}. The agent's own claims are not part of this verdict.</p>
+            </section>
             {review.checks.length > 0 && (
               <section aria-label="Checks on a copy">
                 <h4>Checks on a copy of the project {reviewing ? "(reviewing…)" : "(checked steps applied)"}</h4>

@@ -79,6 +79,8 @@ const review = (selected: number[] | null, over: Partial<ProposalReview> = {}): 
   steps: STEPS,
   changes: [],
   checks: [delta("ERC", (selected ?? [0, 1, 2]).length), delta("DRC", 0)],
+  gates: [],
+  verification: { state: "NO_REGRESSION_FOUND", reasons: [], basis: "recomputed by EAK on a copy of the project" },
   evidence: [{ subject: "agent rationale", label: "assumed", basis: "the agent's own words" }],
   problem: null,
   note: "computed by EAK on a copy of the project; nothing was applied",
@@ -125,11 +127,14 @@ describe("proposal rows and selection", () => {
 let calls: { cmd: string; args: Record<string, unknown> }[];
 let list: ProposalSummary[];
 let stale: boolean;
+/** When set, the review EAK returns is this override (a regressing proposal). */
+let regresses: Partial<ProposalReview> | null;
 
 beforeEach(() => {
   calls = [];
   list = [summary];
   stale = false;
+  regresses = null;
   mockIPC((cmd, payload) => {
     if (!(IPC_COMMANDS as readonly string[]).includes(cmd)) throw new Error(`unknown ${cmd}`);
     const args = (payload ?? {}) as Record<string, unknown>;
@@ -137,7 +142,9 @@ beforeEach(() => {
     if (cmd === "proposal_list") return list;
     if (cmd === "proposal_review") {
       const steps = args.steps as number[] | null;
-      return stale ? review(null, { stale: true, steps: [], problem: "the project is at revision 5 but the proposal was made at revision 4" }) : review(steps);
+      const problem = "the project is at revision 5 but the proposal was made at revision 4";
+      if (stale) return review(null, { stale: true, steps: [], problem, verification: { state: "NOT_VERIFIED", reasons: [problem], basis: "recomputed by EAK on a copy of the project" } });
+      return regresses ? review(steps, regresses) : review(steps);
     }
     if (cmd === "proposal_apply") return { response: { accepted: true, revision_before: 4, revision_after: 5, command: "Batch", warnings: [] }, checkpoint: "r000004-before-prop-1", proposal: { ...review(null).proposal, status: "applied" } };
     if (cmd === "proposal_export") return "/p/evidence/proposal-prop-1-r000004.json";
@@ -213,6 +220,40 @@ describe("proposal review dialog", () => {
     render(<ProposalReviewDialog revision={5} busy={false} onApplied={() => {}} onClose={() => {}} />);
     await screen.findByText(/the project is at revision 5 but the proposal was made at revision 4/);
     expect((screen.getByRole("button", { name: "Apply proposal" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // M8.9 (ADR-0070): EAK's own verdict, recomputed on a copy, is shown as it is: no regression
+  // found is never worded as a pass, a regression names its reasons and gates, and a selection EAK
+  // could not check is NOT VERIFIED.
+  it("shows EAK's verdict: no regression found is not a pass", async () => {
+    render(<ProposalReviewDialog revision={4} busy={false} onApplied={() => {}} onClose={() => {}} />);
+    const verdict = await waitFor(() => document.querySelector<HTMLElement>('section[aria-label="EAK verification"][data-state="NO_REGRESSION_FOUND"]')!);
+    expect(verdict.textContent).toContain("not a proof the proposal is correct");
+    expect(verdict.textContent).not.toMatch(/\bPASS(ED)?\b/i);
+    expect(verdict.textContent).toContain("Basis: recomputed by EAK on a copy of the project");
+  });
+
+  it("a regressing selection names its reasons and the gates it makes worse", async () => {
+    regresses = {
+      gates: [{ id: "dfm", required: true, before: "PASS", after: "FAIL", reasons: ["DFM-002 minimum drill"] }],
+      verification: { state: "REGRESSES", reasons: ["ERC: 2 new error finding(s)", "required gate dfm goes from Pass to Fail"], basis: "recomputed by EAK on a copy of the project" },
+    };
+    render(<ProposalReviewDialog revision={4} busy={false} onApplied={() => {}} onClose={() => {}} />);
+    const verdict = await waitFor(() => document.querySelector<HTMLElement>('section[aria-label="EAK verification"][data-state="REGRESSES"]')!);
+    expect(verdict.textContent).toContain("Regresses");
+    expect(verdict.querySelectorAll('ul[aria-label="Verification reasons"] li')).toHaveLength(2);
+    const gate = verdict.querySelector('tr[data-gate="dfm"][data-after="FAIL"]')!;
+    expect(gate.textContent).toContain("required");
+    expect(gate.textContent).toContain("PASS → FAIL");
+  });
+
+  it("a stale selection is NOT VERIFIED with the reason", async () => {
+    stale = true;
+    render(<ProposalReviewDialog revision={5} busy={false} onApplied={() => {}} onClose={() => {}} />);
+    const verdict = await waitFor(() => document.querySelector<HTMLElement>('section[aria-label="EAK verification"][data-state="NOT_VERIFIED"]')!);
+    expect(verdict.textContent).toContain("Not verified");
+    expect(verdict.textContent).toContain("(the reason is below)");
+    await screen.findByText(/the project is at revision 5 but the proposal was made at revision 4/);
   });
 
   it("with no proposals it says how to make one and offers nothing to apply", async () => {
