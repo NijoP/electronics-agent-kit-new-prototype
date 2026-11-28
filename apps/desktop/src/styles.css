@@ -979,3 +979,9 @@ button.danger { color: var(--err); border-color: var(--err); }
 .problem-src { color: var(--fg-faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
 .problem.info .sev { color: var(--info); }
 .problem-detail { flex-basis: 100%; padding: 0 var(--s-1) var(--s-half) var(--s-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.proposal-verdict { border: 1px solid var(--line-strong); border-radius: var(--r-1); padding: var(--s-half) var(--s-1); font-size: var(--fs-sm); }
+.proposal-verdict p { margin: var(--s-quarter) 0; }
+.proposal-verdict ul { margin: var(--s-quarter) 0; padding-left: var(--s-2); }
+.proposal-verdict[data-state="REGRESSES"] { border-color: var(--err); }
+.proposal-verdict[data-state="REGRESSES"] strong { color: var(--err); }
+.proposal-verdict[data-state="NOT_VERIFIED"] { border-color: var(--warn); border-style: dashed; }

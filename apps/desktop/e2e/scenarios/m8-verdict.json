@@ -1,0 +1,31 @@
+{
+  "name": "M8.9 independent verification verdict in the proposal review",
+  "description": "Execution brief M8.9 (ADR-0070). SETUP: on an isolated fixture an agent session in propose mode, reaching the app through its harness endpoint exactly as `eak --propose` would, proposes one resistor with nothing connected. Tools › Review agent proposals… shows EAK's own verdict, recomputed on a copy of the project (never the agent's claim): REGRESSES, with the new ERC error findings as its reason, and the basis it was computed on. SETUP: a person then changes the design (SetDesignRules through execute_command), so the proposal is stale; reopening the review shows NOT VERIFIED, pointing to the reason, never a pass. The verdict covers implemented checks only; no regression found is worded as not a proof (vitest src/shell/proposalReview.test.tsx).",
+  "steps": [
+    { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
+    { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "M8 Verdict Fixture", "folder": "m8-verdict-fixture" },
+    { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "M8 Verdict Fixture", "expect": "nav[aria-label=\"Application menu\"]" },
+    {
+      "id": "m89-propose",
+      "do": "fixture-agent-propose",
+      "title": "SETUP: an agent session in propose mode proposes one unconnected resistor through the app's harness endpoint",
+      "folder": "m8-verdict-fixture",
+      "agent": "m89-agent",
+      "session": "m89-session",
+      "proposalTitle": "Pull-up",
+      "rationale": "adds a pull-up resistor; the agent says it is correct",
+      "commands": [
+        { "type": "PlaceSymbol", "component_id": "R_0603", "position": { "x": 50000000, "y": 50000000 } }
+      ],
+      "shot": false
+    },
+    { "id": "m89-open", "do": "menu", "title": "Tools › Review agent proposals… opens EAK's review", "menu": "Tools", "item": "Review agent proposals…", "expect": "[role=\"dialog\"][aria-label=\"Review agent proposal\"] section[aria-label=\"EAK verification\"]" },
+    { "id": "m89-regresses", "do": "wait", "title": "M8.9: EAK's verdict, recomputed on a copy, is REGRESSES", "selector": "section[aria-label=\"EAK verification\"][data-state=\"REGRESSES\"] strong", "text": "Regresses" },
+    { "id": "m89-reason", "do": "wait", "title": "M8.9: the verdict names its reason: new ERC error findings", "selector": "section[aria-label=\"EAK verification\"] ul[aria-label=\"Verification reasons\"] li", "text": "ERC:", "shot": false },
+    { "id": "m89-basis", "do": "wait", "title": "M8.9: the basis says what EAK recomputed; the agent's claims are not part of it", "selector": "section[aria-label=\"EAK verification\"] p.muted", "text": "Basis: recomputed by EAK", "shot": false },
+    { "id": "m89-close", "do": "key", "title": "Escape closes the review", "keys": "Escape", "gone": "[role=\"dialog\"][aria-label=\"Review agent proposal\"]", "shot": false },
+    { "id": "m89-move", "do": "fixture-command", "title": "SETUP: a person changes the design rules, so the proposal is stale", "command": { "type": "SetDesignRules", "min_track_width": null, "min_clearance": 200000, "min_drill": null, "min_annular_ring": null, "board_edge_clearance": null, "default_track_width": null, "default_clearance": null, "temp_rise_c": null, "max_component_height": null } },
+    { "id": "m89-reopen", "do": "menu", "title": "Tools › Review agent proposals… again", "menu": "Tools", "item": "Review agent proposals…", "expect": "[role=\"dialog\"][aria-label=\"Review agent proposal\"] section[aria-label=\"EAK verification\"]", "shot": false },
+    { "id": "m89-not-verified", "do": "wait", "title": "M8.9: the stale selection is NOT VERIFIED, pointing to the reason, never a pass", "selector": "section[aria-label=\"EAK verification\"][data-state=\"NOT_VERIFIED\"] p", "text": "Not verified", "timeout": 20000 }
+  ]
+}

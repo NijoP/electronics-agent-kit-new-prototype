@@ -19,8 +19,10 @@
     - `NO_REGRESSION_FOUND` otherwise. Its `basis` says this covers implemented checks only and
       does not prove the proposal correct.
 - The agent's rationale stays labelled `assumed`. The verdict never reads it.
-- The desktop review dialog receives the new fields and does not show them yet (UI out of
-  scope).
+- The desktop review dialog (`ProposalReviewDialog.tsx`, M8.9 UI) shows the verdict first, with
+  its reasons, the gates the selection changes and the basis. NO_REGRESSION_FOUND reads "no
+  regression found by EAK's implemented checks (not a proof the proposal is correct)", never a
+  pass; a NOT_VERIFIED verdict whose reason is the review problem points to it. No IPC change.
 
 ## Consequences and limitations
 - A review now evaluates the gates twice (project and copy), so it is slower.
