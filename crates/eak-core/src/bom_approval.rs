@@ -285,3 +285,15 @@ pub fn problems(list: &[BomApproval]) -> Vec<String> {
     }
     e
 }
+
+/// True only when the schematic has BOM lines and every current line is approved now. An orphaned
+/// decision (for a line no longer in the schematic) neither counts nor blocks.
+pub fn all_approved(lines: &[LineApproval]) -> bool {
+    let mut current = lines.iter().filter(|l| l.line.is_some()).peekable();
+    current.peek().is_some() && current.all(|l| l.state.is_approved())
+}
+
+/// Decisions recorded for lines no longer in the schematic.
+pub fn orphaned(lines: &[LineApproval]) -> usize {
+    lines.iter().filter(|l| l.line.is_none()).count()
+}

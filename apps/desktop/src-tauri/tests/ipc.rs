@@ -1206,6 +1206,11 @@ fn a_bom_decision_goes_through_the_engine_and_survives_reopen() {
         bom::state(&snap.project, "AMS1117-3.3_SOT-223", &value),
         ApprovalState::Approved
     );
+    let view = bom_approvals(&s).unwrap();
+    assert_eq!(view.revision, snap.project.revision);
+    assert_eq!(view.lines.len(), 1);
+    assert!(view.all_approved, "the one line is approved as it is now");
+    assert_eq!(view.orphaned, 0);
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }

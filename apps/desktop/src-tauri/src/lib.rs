@@ -769,6 +769,31 @@ pub fn requirements_report(s: &Session) -> Result<RequirementsView, String> {
     })
 }
 
+/// The BOM decision state of every line (schema v14, ADR-0063): the line as it is now, the recorded
+/// decision and its derived state (a decision on a line that changed since is stale, not approved).
+/// Read-only; a person records decisions through `execute_command` (`RecordBomApproval`).
+#[derive(Serialize)]
+pub struct BomApprovalsView {
+    pub revision: u64,
+    pub lines: Vec<eak_core::bom_approval::LineApproval>,
+    /// The schematic has lines and every one is approved now.
+    pub all_approved: bool,
+    /// Decisions recorded for lines no longer in the schematic.
+    pub orphaned: usize,
+}
+
+pub fn bom_approvals(s: &Session) -> Result<BomApprovalsView, String> {
+    use eak_core::bom_approval as bom;
+    let (_, p) = s.shared_project()?;
+    let lines = bom::report(&p);
+    Ok(BomApprovalsView {
+        revision: p.revision,
+        all_approved: bom::all_approved(&lines),
+        orphaned: bom::orphaned(&lines),
+        lines,
+    })
+}
+
 /// Engineering intelligence summary of the open project (ADR-0027): product classification,
 /// active domains, architecture, requirement coverage, missing information, conflicts, domain
 /// check outcomes and risks. Read-only and recomputed per call from the design and the stored
@@ -1456,6 +1481,7 @@ pub const IPC_COMMANDS: [&str; 110] = [
     "library_components",
     "domain_classification",
     "requirements_report",
+    "bom_approvals",
     "intelligence_summary",
     "export_manufacturing",
     "bom_table",
@@ -1683,6 +1709,11 @@ pub mod cmd {
     #[tauri::command(rename_all = "snake_case")]
     pub async fn requirements_report(app: AppHandle) -> Result<super::RequirementsView, String> {
         blocking(app, Priority::P2, super::requirements_report).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn bom_approvals(app: AppHandle) -> Result<super::BomApprovalsView, String> {
+        blocking(app, Priority::P2, super::bom_approvals).await
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -1953,6 +1984,7 @@ pub fn run() {
             models::cmd::model_import_config,
             cmd::domain_classification,
             cmd::requirements_report,
+            cmd::bom_approvals,
             cmd::intelligence_summary,
             cmd::library_components,
             cmd::library_search,
