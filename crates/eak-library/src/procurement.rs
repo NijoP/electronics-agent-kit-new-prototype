@@ -19,7 +19,9 @@
 use crate::part::{OfferSnapshot, Part, PartKey, SourceId};
 use crate::selection::{offer_is_fresh, unit_price_at};
 use crate::source::{PartSource, SourceStatus};
+use crate::sources::lcsc::LcscSlot;
 use eak_core::Project;
+use eak_manufacturing::assembly::{AssemblyClass, AssemblyRecord, STALE_AFTER_S};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -124,6 +126,10 @@ pub struct SourcingLine {
     /// Lowest fresh unit price among covering offers, as decimal text.
     pub unit_price: Option<String>,
     pub procurement: Procurement,
+    /// Assembly classification at the assembly house (M5.3), filled by [`map_assembly`];
+    /// `None` until then.
+    #[serde(default)]
+    pub assembly: Option<AssemblyView>,
     pub reasons: Vec<String>,
 }
 
@@ -167,6 +173,9 @@ pub struct SourcingReport {
     pub cost: Cost,
     pub sources_not_ready: Vec<SourceNotReady>,
     pub limitations: Vec<String>,
+    /// What assembly data the report could use (M5.3), filled by [`map_assembly`].
+    #[serde(default)]
+    pub assembly_provider: Option<AssemblyProvider>,
 }
 
 pub const LIMITATIONS: &[&str] = &[
@@ -419,6 +428,7 @@ pub fn sourcing_report(
             lifecycle_risk: false,
             unit_price: None,
             procurement: Procurement::Blocked,
+            assembly: None,
             reasons: Vec::new(),
         };
         match &key {
@@ -479,7 +489,139 @@ pub fn sourcing_report(
             })
             .collect(),
         limitations: LIMITATIONS.iter().map(|s| s.to_string()).collect(),
+        assembly_provider: None,
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// M5.3 assembly-part mapping
+
+/// The assembly classification of one line, from explicit assembly records only (ADR-0034).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssemblyView {
+    pub class: AssemblyClass,
+    /// LCSC numbers the line was matched by: the component's own and those of LCSC offers for
+    /// the line's part.
+    pub lcsc_numbers: Vec<String>,
+    pub record_source: Option<String>,
+    pub verified_at_unix_s: Option<u64>,
+    /// The record is older than `eak_manufacturing::assembly::STALE_AFTER_S`.
+    pub stale: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssemblyDataState {
+    /// No assembly record: every class is unknown.
+    NoData,
+    /// Records the user attested or imported from a parts-library file they obtained.
+    UserData,
+}
+
+/// What assembly data was available to the report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssemblyProvider {
+    pub provider: String,
+    pub state: AssemblyDataState,
+    pub records: usize,
+    pub newest_verified_at_unix_s: Option<u64>,
+    pub oldest_verified_at_unix_s: Option<u64>,
+    /// Distinct record sources (`user_attested`, `fabricator_parts_file:<name>`).
+    pub sources: Vec<String>,
+    pub note: String,
+}
+
+/// Fill each line's assembly classification and the report's assembly-provider status from
+/// explicit assembly records. A line with no LCSC number, no matching record, or records that
+/// disagree is `Unknown`: the class is never inferred from a category or a catalogue listing.
+pub fn map_assembly(report: &mut SourcingReport, project: &Project, records: &[AssemblyRecord]) {
+    let now = report.generated_at_unix_s;
+    let norm = |s: &str| s.trim().to_ascii_uppercase();
+    for line in &mut report.lines {
+        let mut numbers: BTreeSet<String> = BTreeSet::new();
+        if let Some(n) = project
+            .library
+            .get(&line.component_id)
+            .and_then(|d| d.supplier_part("distributor"))
+        {
+            numbers.insert(norm(n));
+        }
+        for o in &line.offers {
+            if o.source.as_str() == LcscSlot::ID && line.part.as_ref() == Some(&o.part) {
+                if let Some(pn) = &o.supplier_pn {
+                    numbers.insert(norm(pn));
+                }
+            }
+        }
+        numbers.retain(|n| !n.is_empty());
+        let matched: Vec<&AssemblyRecord> = records
+            .iter()
+            .filter(|r| numbers.contains(&norm(&r.distributor)))
+            .collect();
+        let mut classes: Vec<AssemblyClass> = Vec::new();
+        for r in &matched {
+            if !classes.contains(&r.class) {
+                classes.push(r.class);
+            }
+        }
+        let unknown = |note: String| AssemblyView {
+            class: AssemblyClass::Unknown,
+            lcsc_numbers: numbers.iter().cloned().collect(),
+            record_source: None,
+            verified_at_unix_s: None,
+            stale: false,
+            note,
+        };
+        let view = if numbers.is_empty() {
+            unknown("no LCSC number on the component or in an LCSC offer, so no assembly record can match".into())
+        } else if matched.is_empty() {
+            unknown(format!(
+                "no assembly record for {numbers:?}; the class is never inferred"
+            ))
+        } else if classes.len() > 1 {
+            unknown(format!("assembly records disagree: {classes:?}"))
+        } else {
+            let newest = matched
+                .iter()
+                .max_by_key(|r| r.verified_at_unix_s)
+                .copied()
+                .unwrap_or(matched[0]);
+            let stale = now.saturating_sub(newest.verified_at_unix_s) > STALE_AFTER_S;
+            let mut note = format!("from {}", newest.source);
+            if stale {
+                note.push_str("; the record is older than 30 days and should be re-checked");
+            }
+            AssemblyView {
+                class: newest.class,
+                lcsc_numbers: numbers.iter().cloned().collect(),
+                record_source: Some(newest.source.clone()),
+                verified_at_unix_s: Some(newest.verified_at_unix_s),
+                stale,
+                note,
+            }
+        };
+        line.assembly = Some(view);
+    }
+    let sources: Vec<String> = records
+        .iter()
+        .map(|r| r.source.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    report.assembly_provider = Some(AssemblyProvider {
+        provider: "jlcpcb-assembly".into(),
+        state: if records.is_empty() {
+            AssemblyDataState::NoData
+        } else {
+            AssemblyDataState::UserData
+        },
+        records: records.len(),
+        newest_verified_at_unix_s: records.iter().map(|r| r.verified_at_unix_s).max(),
+        oldest_verified_at_unix_s: records.iter().map(|r| r.verified_at_unix_s).min(),
+        sources,
+        note: "assembly classes come only from records the user attested or imported from a parts-library file they obtained; EAK has no assembly-house API connection".into(),
+    });
 }
 
 #[cfg(test)]
@@ -713,5 +855,85 @@ mod tests {
         let r = report(&p, &[&s], &BTreeMap::new(), NOW);
         assert!(r.lines[0].lifecycle_risk);
         assert_eq!(r.lines[0].procurement, Procurement::AtRisk);
+    }
+
+    fn assembly(lcsc: &str, class: AssemblyClass, age: u64) -> AssemblyRecord {
+        AssemblyRecord {
+            distributor: lcsc.into(),
+            class,
+            source: "fabricator_parts_file:fixture.csv".into(),
+            verified_at_unix_s: NOW.saturating_sub(age),
+            stock: None,
+            unit_price: None,
+        }
+    }
+
+    #[test]
+    fn assembly_class_comes_only_from_matching_records() {
+        let mut p = project(Some("Maker"), Some("P1"), 1);
+        for d in p.library.values_mut() {
+            d.distributor = None;
+            d.supplier_offers.clear();
+        }
+        let lcsc = Src(
+            LcscSlot::ID,
+            vec![rec(LcscSlot::ID, "Maker", "P1", Some(100), 60)],
+        );
+        let none = BTreeMap::new();
+        let pn = format!("{}-P1", LcscSlot::ID).to_ascii_uppercase();
+
+        // No records: unknown, and the provider says there is no data.
+        let mut r = report(&p, &[&lcsc], &none, NOW);
+        map_assembly(&mut r, &p, &[]);
+        let a = r.lines[0].assembly.as_ref().unwrap();
+        assert_eq!(a.class, AssemblyClass::Unknown);
+        assert_eq!(a.lcsc_numbers, vec![pn.clone()]);
+        let prov = r.assembly_provider.as_ref().unwrap();
+        assert_eq!(prov.state, AssemblyDataState::NoData);
+
+        // A matching record classifies the line, with its source and date.
+        let recs = vec![assembly(&pn.to_ascii_lowercase(), AssemblyClass::Basic, 60)];
+        map_assembly(&mut r, &p, &recs);
+        let a = r.lines[0].assembly.as_ref().unwrap();
+        assert_eq!(a.class, AssemblyClass::Basic);
+        assert!(!a.stale);
+        assert_eq!(
+            a.record_source.as_deref(),
+            Some("fabricator_parts_file:fixture.csv")
+        );
+        assert_eq!(
+            r.assembly_provider.as_ref().unwrap().state,
+            AssemblyDataState::UserData
+        );
+
+        // An old record is marked stale; records that disagree give unknown.
+        map_assembly(
+            &mut r,
+            &p,
+            &[assembly(&pn, AssemblyClass::Extended, STALE_AFTER_S + 10)],
+        );
+        assert!(r.lines[0].assembly.as_ref().unwrap().stale);
+        map_assembly(
+            &mut r,
+            &p,
+            &[
+                assembly(&pn, AssemblyClass::Basic, 60),
+                assembly(&pn, AssemblyClass::Extended, 60),
+            ],
+        );
+        let a = r.lines[0].assembly.as_ref().unwrap();
+        assert_eq!(a.class, AssemblyClass::Unknown);
+        assert!(a.note.contains("disagree"), "{}", a.note);
+
+        // No LCSC number anywhere: unknown, never inferred.
+        let other = Src(
+            "supplier-a",
+            vec![rec("supplier-a", "Maker", "P1", Some(100), 60)],
+        );
+        let mut r = report(&p, &[&other], &none, NOW);
+        map_assembly(&mut r, &p, &[assembly(&pn, AssemblyClass::Basic, 60)]);
+        let a = r.lines[0].assembly.as_ref().unwrap();
+        assert_eq!(a.class, AssemblyClass::Unknown);
+        assert!(a.lcsc_numbers.is_empty());
     }
 }
