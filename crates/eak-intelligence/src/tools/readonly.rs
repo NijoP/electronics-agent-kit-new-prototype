@@ -243,9 +243,8 @@ fn requirements(p: &Project) -> Value {
 /// The BOM decision state of every line (`eak_core::bom_approval::report`, ADR-0063).
 fn bom_approvals(p: &Project) -> Value {
     let lines = eak_core::bom_approval::report(p);
-    let current: Vec<_> = lines.iter().filter(|l| l.line.is_some()).collect();
-    let all_approved = !current.is_empty() && current.iter().all(|l| l.state.is_approved());
-    let orphaned = lines.len() - current.len();
+    let all_approved = eak_core::bom_approval::all_approved(&lines);
+    let orphaned = eak_core::bom_approval::orphaned(&lines);
     json!({
         "revision": p.revision,
         "lines": lines,

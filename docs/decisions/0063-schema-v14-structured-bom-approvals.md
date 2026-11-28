@@ -75,8 +75,9 @@
 - A v14 file is refused by older builds, which would silently drop the decisions.
 - Not done here:
   - Decisions do not gate the manufacturing export or the release gates yet.
-  - The desktop app has no approval control yet: the commands work through the IPC command path,
-    and the UI is the next increment.
+  - (Addendum, `fm/eak-m5-8c`.) The desktop app shows every line's state through the read-only
+    `bom_approvals` IPC (`BomApprovalPanel`, Manufacturing side view). A person approves, rejects or
+    revokes there through `execute_command`, under the name the requirements panel also uses.
   - Proposals cannot carry a suggested decision.
   - Passive derivation records (M5.8, `eak-engineering::passive`) are not stored in the project.
 

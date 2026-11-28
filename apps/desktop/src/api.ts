@@ -54,6 +54,7 @@ import type {
   RecentProject,
   DomainReport,
   RequirementsView,
+  BomApprovalsView,
   IntelligenceSummary,
   SimRequest,
   SimResult,
@@ -142,6 +143,7 @@ export const IPC_COMMANDS = [
   "library_model_read",
   "domain_classification",
   "requirements_report",
+  "bom_approvals",
   "intelligence_summary",
   "export_manufacturing",
   "bom_table",
@@ -367,6 +369,7 @@ export const api = {
   libraryModelRead: (path: string) => call<ArrayBuffer>("library_model_read", { path }),
   domainClassification: () => call<DomainReport>("domain_classification"),
   requirementsReport: () => call<RequirementsView>("requirements_report"),
+  bomApprovals: () => call<BomApprovalsView>("bom_approvals"),
   intelligenceSummary: () => call<IntelligenceSummary>("intelligence_summary"),
   exportManufacturing: () => call<ExportResult>("export_manufacturing"),
   // D3 outputs: the BOM dialog preview and export, and the schematic/netlist documents.
