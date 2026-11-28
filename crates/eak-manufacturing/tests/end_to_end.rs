@@ -106,13 +106,28 @@ fn reference_design_end_to_end() {
     let _ = std::fs::remove_dir_all(&dir);
     let m = compile(e.project(), &[&erc_r, &drc_r, &mech_r, &dfm_r], &dir).expect("compile");
     // ADR-0054: every other gate passes; only the unverified footprints (no land-pattern table
-    // on record) keep the package DRAFT.
+    // on record) and, since ADR-0061, the unclassified domain (no archetype recorded, so the
+    // required domain_rules gate is UNKNOWN) keep the package DRAFT.
+    const DOMAIN_UNKNOWN: &str = "gate domain_rules is Unknown";
     assert_eq!(m.status, PackageStatus::Draft);
-    assert!(!m.blocking_reasons.is_empty());
     assert!(
         m.blocking_reasons
             .iter()
-            .all(|b| b.starts_with("footprint ")),
+            .any(|b| b.starts_with("footprint ")),
+        "{:?}",
+        m.blocking_reasons
+    );
+    assert!(
+        m.blocking_reasons
+            .iter()
+            .any(|b| b.starts_with(DOMAIN_UNKNOWN)),
+        "{:?}",
+        m.blocking_reasons
+    );
+    assert!(
+        m.blocking_reasons
+            .iter()
+            .all(|b| b.starts_with("footprint ") || b.starts_with(DOMAIN_UNKNOWN)),
         "{:?}",
         m.blocking_reasons
     );
