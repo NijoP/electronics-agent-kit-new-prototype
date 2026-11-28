@@ -53,6 +53,7 @@ import type {
   PrepareResult,
   RecentProject,
   DomainReport,
+  RequirementsView,
   IntelligenceSummary,
   SimRequest,
   SimResult,
@@ -79,6 +80,8 @@ export const AGENT_IPC = [
   "agent_session_log",
   "agent_tool_stop",
   "agent_session_restart",
+  "weft_state",
+  "agent_session_index_error",
 ] as const;
 
 // Terminal workspace commands: must match `TERMINAL_COMMANDS` in src-tauri/src/terminal.rs.
@@ -138,6 +141,7 @@ export const IPC_COMMANDS = [
   "library_footprint_candidates",
   "library_model_read",
   "domain_classification",
+  "requirements_report",
   "intelligence_summary",
   "export_manufacturing",
   "bom_table",
@@ -362,6 +366,7 @@ export const api = {
   /** Raw bytes of a component 3D model file (absolute path; .step/.stp/.wrl/.glb only). */
   libraryModelRead: (path: string) => call<ArrayBuffer>("library_model_read", { path }),
   domainClassification: () => call<DomainReport>("domain_classification"),
+  requirementsReport: () => call<RequirementsView>("requirements_report"),
   intelligenceSummary: () => call<IntelligenceSummary>("intelligence_summary"),
   exportManufacturing: () => call<ExportResult>("export_manufacturing"),
   // D3 outputs: the BOM dialog preview and export, and the schematic/netlist documents.
@@ -474,6 +479,10 @@ export const api = {
   agentSessionLog: (id: string, lines: number) => call<string>("agent_session_log", { id, lines }),
   agentToolStop: (id: string) => call<AgentSession>("agent_tool_stop", { id }),
   agentSessionRestart: (id: string) => call<AgentSession>("agent_session_restart", { id }),
+  // Agents workspace (ADR-0058): the open project's WEFT journal, replayed (read only).
+  weftState: () => call<import("./agents/weft").WeftView>("weft_state"),
+  // Why the session index could not be written this run (ADR-0058), or null.
+  agentSessionIndexError: () => call<string | null>("agent_session_index_error"),
 };
 
 export function describeError(e: CommandError): string {
