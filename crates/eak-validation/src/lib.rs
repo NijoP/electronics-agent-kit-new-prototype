@@ -19,6 +19,7 @@ pub mod report;
 mod rf;
 pub mod sourcing;
 pub mod state;
+mod stitching;
 pub mod stress;
 mod z0;
 
