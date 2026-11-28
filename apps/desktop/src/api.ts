@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { PerformanceSettings, ResourceProfile } from "./resourceProfile";
 import type { ComponentSaved, FootprintReport, PinPadReport } from "./library/VerificationReport";
+import type { LibraryQueryResult, LibraryTool } from "./library/SourcingPanel";
 import type {
   AiProposal,
   RouteStepReport,
@@ -189,6 +190,7 @@ export const IPC_COMMANDS = [
   "fabricator_prepare",
   "footprint_verify",
   "pin_pad_verify",
+  "library_query",
   "component_save",
   "open_projects",
   "switch_project",
@@ -426,6 +428,9 @@ export const api = {
   footprintVerify: (id: string) => call<FootprintReport>("footprint_verify", { id }),
   /** Pin-to-pad rules PP-001..PP-005 of one library part (read-only). */
   pinPadVerify: (id: string) => call<PinPadReport>("pin_pad_verify", { id }),
+  /** One harness `library_*` read tool on the open revision (M5.1 candidates, M5.6 comparison, M5.7 equivalence, M5.9 sourcing report). */
+  libraryQuery: <T>(tool: LibraryTool, args: Record<string, unknown>) =>
+    call<LibraryQueryResult<T>>("library_query", { tool, args }),
   /** Create or edit a component in the personal library; refused when the pin map fails PP-001. */
   componentSave: (def: ComponentDef) => call<ComponentSaved>("component_save", { def }),
   // IDE shell: several open projects (one active) and the sandboxed project file explorer. Every
