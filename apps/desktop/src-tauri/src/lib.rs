@@ -769,6 +769,25 @@ pub fn requirements_report(s: &Session) -> Result<RequirementsView, String> {
     })
 }
 
+/// The bench log of the open project and its comparison with EAK's predicted DC drop (M9.8,
+/// ADR-0076, ADR-0077): every recorded measurement as entered and compared (BLOCKED with none),
+/// and the recorded lessons. Read-only; recording goes through `execute_command`, where the
+/// engine accepts it from a person only.
+#[derive(Serialize)]
+pub struct BenchView {
+    #[serde(flatten)]
+    pub report: eak_validation::bench::BenchReport,
+    pub measurements: Vec<eak_core::RecordedMeasurement>,
+}
+
+pub fn bench_report(s: &Session) -> Result<BenchView, String> {
+    let (_, p) = s.shared_project()?;
+    Ok(BenchView {
+        report: eak_validation::bench::compare(&p, &[]),
+        measurements: p.bench.measurements.clone(),
+    })
+}
+
 /// Engineering intelligence summary of the open project (ADR-0027): product classification,
 /// active domains, architecture, requirement coverage, missing information, conflicts, domain
 /// check outcomes and risks. Read-only and recomputed per call from the design and the stored
@@ -1409,7 +1428,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 110] = [
+pub const IPC_COMMANDS: [&str; 111] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1456,6 +1475,7 @@ pub const IPC_COMMANDS: [&str; 110] = [
     "library_components",
     "domain_classification",
     "requirements_report",
+    "bench_report",
     "intelligence_summary",
     "export_manufacturing",
     "bom_table",
@@ -1683,6 +1703,11 @@ pub mod cmd {
     #[tauri::command(rename_all = "snake_case")]
     pub async fn requirements_report(app: AppHandle) -> Result<super::RequirementsView, String> {
         blocking(app, Priority::P2, super::requirements_report).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn bench_report(app: AppHandle) -> Result<super::BenchView, String> {
+        blocking(app, Priority::P2, super::bench_report).await
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -1953,6 +1978,7 @@ pub fn run() {
             models::cmd::model_import_config,
             cmd::domain_classification,
             cmd::requirements_report,
+            cmd::bench_report,
             cmd::intelligence_summary,
             cmd::library_components,
             cmd::library_search,
