@@ -78,14 +78,14 @@ jobs:
           test "$(st installed)" = "$OLD"
 
           # Piped like `curl ... | sh -s -- status`.
-          sh -s -- status < scripts/install.sh | grep -qx "installed: $OLD"
+          sh -s -- status < scripts/install.sh | grep -x "installed: $OLD" > /dev/null
 
           I uninstall
           test "$(st installed)" = none
           test ! -e "$eak" && test ! -e "$HOME/.local/bin/eak-mcp" && test ! -e "$HOME/.local/bin/eak-desktop"
           test ! -e ~/.local/share/eak-release
           if [ "$RUNNER_OS" = macOS ]; then test ! -e /Applications/EAK.app && test ! -e "$HOME/Applications/EAK.app"; fi
-          I uninstall | grep -q 'nothing was removed'
+          I uninstall | grep 'nothing was removed' > /dev/null
 
   windows:
     name: install.ps1 (windows-latest, Windows PowerShell 5.1)
@@ -104,12 +104,12 @@ jobs:
           function DesktopVersion { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'EAK' }).DisplayVersion }
           function Assert($c, $m) { if (-not $c) { throw "assertion failed: $m" } }
           $eak = Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak.exe'
-          function Cli { & $eak --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "eak --help exited $LASTEXITCODE" } }
+          function Test-Cli { & $eak --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "eak --help exited $LASTEXITCODE" } }
 
           I install -Version $env:OLD
           Assert ((St 'installed') -eq $env:OLD) 'installed = OLD'
           Assert ((St 'components') -eq 'cli desktop') 'components'
-          Cli
+          Test-Cli
           Assert (Test-Path (Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak-mcp.exe')) 'eak-mcp.exe'
           Assert (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains (Split-Path $eak)) 'bin on user PATH'
           $dOld = DesktopVersion; Write-Host "desktop after install: $dOld"; Assert $dOld 'desktop registered'
@@ -118,7 +118,7 @@ jobs:
           $new = St 'installed'; Write-Host "updated to $new"
           Assert ($new -ne $env:OLD) 'update changed the version'
           Assert ((St 'previous') -eq $env:OLD) 'previous = OLD'
-          Cli
+          Test-Cli
           $dNew = DesktopVersion; Write-Host "desktop after update: $dNew"
           Assert ($dNew -ne $dOld) 'desktop updated'
           $o = & ./scripts/install.ps1 update 6>&1 | Out-String
@@ -127,7 +127,7 @@ jobs:
           I rollback
           Assert ((St 'installed') -eq $env:OLD) 'rolled back'
           Assert ((St 'previous') -eq $new) 'previous = new'
-          Cli
+          Test-Cli
           Assert ((DesktopVersion) -eq $dOld) 'desktop rolled back'
 
           # A file that does not match SHA256SUMS is refused and nothing changes.
