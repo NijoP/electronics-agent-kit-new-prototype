@@ -88,6 +88,26 @@ pub enum Command {
     DeleteRequirementItem {
         item_id: Id,
     },
+    // ---- BOM approvals (schema v14, ADR-0063)
+    /// Record a person's decision on one BOM line (the symbols of `component_id` at `value`).
+    /// The engine snapshots the line as it is now (designators, manufacturer, MPN, supplier part
+    /// numbers, footprint, datasheet) with the time and revision; once the line changes the
+    /// decision is stale and the line is not approved. Approving needs the manufacturer and MPN
+    /// on the definition. Replaces an earlier decision on the line. Only a person.
+    RecordBomApproval {
+        component_id: String,
+        value: String,
+        decision: eak_core::bom_approval::BomDecision,
+        /// The person who decided.
+        approver: String,
+        #[serde(default)]
+        note: Option<String>,
+    },
+    /// Remove the decision recorded for one BOM line: it is unapproved again. Only a person.
+    RevokeBomApproval {
+        component_id: String,
+        value: String,
+    },
     // ---- library
     /// Copy a built-in library component definition into the project library.
     ImportLibraryComponent {
@@ -833,7 +853,10 @@ impl Command {
             | DeleteDiffPair { .. }
             | SetViaSpans { .. }
             | SetEngineeringInputs { .. }
-            | SetManufacturing { .. } => EngineeringImpacting,
+            | SetManufacturing { .. }
+            // A BOM decision gates procurement and release (ADR-0063).
+            | RecordBomApproval { .. }
+            | RevokeBomApproval { .. } => EngineeringImpacting,
             DeleteSymbol { .. }
             | DeleteSheet { .. }
             | ClearRouting { .. }
@@ -1007,6 +1030,19 @@ pub fn human_only(p: &Project, cmd: &Command) -> Option<String> {
         }
         Command::ResolveRequirementConflict { path, .. } => Some(format!(
             "only a person resolves the conflicting values of requirement {path}"
+        )),
+        // ADR-0063: a BOM decision is a person's. Proposals are applied under the agent's identity,
+        // so a decision cannot travel in one either: the person records it in EAK.
+        Command::RecordBomApproval {
+            component_id,
+            value,
+            ..
+        }
+        | Command::RevokeBomApproval {
+            component_id,
+            value,
+        } => Some(format!(
+            "only a person approves, rejects or revokes BOM line {component_id} {value:?}; an agent reports the line state (get_bom_approvals) and the person records the decision in EAK"
         )),
         Command::Batch { commands, .. } => commands.iter().find_map(|c| human_only(p, c)),
         _ => None,
@@ -1585,6 +1621,83 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         )));
                     }
                 }
+            }
+        }
+        RecordBomApproval {
+            component_id,
+            value,
+            decision,
+            approver,
+            note,
+        } => {
+            use eak_core::bom_approval::{self as bom, BomApproval, BomDecision};
+            let approver = approver.trim();
+            if approver.is_empty() {
+                return Err(CommandError::Invalid(
+                    "a BOM decision needs the person who made it (approver)".into(),
+                ));
+            }
+            let line = bom::snapshot(p, component_id, value).ok_or_else(|| {
+                CommandError::NotFound(format!(
+                    "BOM line {component_id} {value:?}: no schematic symbol uses it"
+                ))
+            })?;
+            if !p.library.contains_key(component_id) {
+                return Err(CommandError::Precondition(format!(
+                    "component {component_id} is not in the project library"
+                )));
+            }
+            if *decision == BomDecision::Approved
+                && (line.manufacturer.is_none() || line.mpn.is_none())
+            {
+                return Err(CommandError::Precondition(format!(
+                    "BOM line {component_id} {value:?} has no manufacturer and MPN to approve; record them (SetComponentProperties) or reject the line"
+                )));
+            }
+            let note = note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            if let Some(old) = bom::recorded(p, component_id, value) {
+                if old.decision == *decision
+                    && old.approver == approver
+                    && old.note == note
+                    && old.line == line
+                {
+                    return Err(CommandError::NothingTo(format!(
+                        "record: the same decision is already recorded for BOM line {component_id} {value:?}"
+                    )));
+                }
+            }
+            if *decision == BomDecision::Approved && line.supplier_parts.is_empty() {
+                warnings.push(format!(
+                    "BOM line {component_id} {value:?} is approved without a supplier part number: the approval covers the part choice, not where to buy it"
+                ));
+            }
+            let (at_unix_ms, revision) = (now_ms_u64(), p.revision + 1);
+            bom::record(
+                &mut p.bom_approvals,
+                BomApproval {
+                    component_id: component_id.clone(),
+                    value: value.clone(),
+                    decision: *decision,
+                    approver: approver.to_string(),
+                    note,
+                    at_unix_ms,
+                    revision,
+                    line,
+                },
+            );
+        }
+        RevokeBomApproval {
+            component_id,
+            value,
+        } => {
+            if !eak_core::bom_approval::revoke(&mut p.bom_approvals, component_id, value) {
+                return Err(CommandError::NotFound(format!(
+                    "no decision is recorded for BOM line {component_id} {value:?}"
+                )));
             }
         }
         ImportLibraryComponent { component_id } => {

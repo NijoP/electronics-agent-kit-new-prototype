@@ -45,6 +45,12 @@
 //!   keys; a v10 record has neither, exactly the v11 meaning. Only the version number changes; a
 //!   v11 file is refused by v10 builds, which would silently drop the conflicts and so show a
 //!   disputed value as settled.
+//! * v11 → v14 (ADR-0063): `bom_approvals` (a person's decision per BOM line) is new and absent
+//!   means no line is approved, exactly the v14 meaning. Only the version number changes; a v14 file
+//!   is refused by older builds, which would silently drop the decisions. Versions 12 and 13 are
+//!   allocated to other open schema work (ADR-0061 and ADR-0062) whose content this build does not
+//!   know, so it refuses them rather than drop data it cannot read; the chain is joined to theirs
+//!   when those changes land.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -56,7 +62,8 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
         .get("schema_version")
         .and_then(Value::as_u64)
         .ok_or_else(|| CoreError::Parse("missing schema_version".into()))? as u32;
-    if found == 0 || found > SCHEMA_VERSION {
+    // 12 and 13 belong to schema changes this build does not contain (ADR-0063 numbering).
+    if found == 0 || found > SCHEMA_VERSION || found == 12 || found == 13 {
         return Err(CoreError::UnsupportedSchema {
             found,
             supported: SCHEMA_VERSION,
@@ -77,10 +84,10 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v9 → v10 and v10 → v11 only add optional data: the version number is all that
-    // changes.
-    if found <= 10 {
-        raw["schema_version"] = Value::from(11);
+    // v6 → v7 up to v10 → v11 and v11 → v14 only add optional data: the version number is all
+    // that changes.
+    if found <= 11 {
+        raw["schema_version"] = Value::from(14);
     }
     Ok(raw)
 }
@@ -980,6 +987,62 @@ mod tests {
         bad.constraints.plane_min_neck_width = Some(-1);
         let Err(CoreError::Integrity(problems)) = from_json(&to_json(&bad)) else {
             panic!("integrity must refuse a limit that is not positive");
+        };
+        assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    /// v11 → v14 (ADR-0063): a v11 file loads with no BOM decisions and saves without the key, a
+    /// recorded decision round-trips byte-stably, v12 and v13 (other open schema work) are refused,
+    /// and integrity refuses an approval without the MPN it approves.
+    #[test]
+    fn v14_bom_approvals_migrate_and_round_trip() {
+        use crate::bom_approval::{BomApproval, BomDecision, BomLineSnapshot};
+        let plain = Project::new("v11-board");
+        let json = to_json(&plain);
+        assert!(!json.contains("bom_approvals"), "no decisions, no key");
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(11);
+        let p = from_json(&v.to_string()).expect("v11 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert!(p.bom_approvals.is_empty());
+        assert_eq!(p, plain);
+
+        for unknown in [12, 13] {
+            v["schema_version"] = Value::from(unknown);
+            assert!(matches!(
+                from_json(&v.to_string()),
+                Err(CoreError::UnsupportedSchema { found, .. }) if found == unknown
+            ));
+        }
+
+        let mut q = Project::new("approved");
+        q.bom_approvals.push(BomApproval {
+            component_id: "AMS1117-3.3_SOT-223".into(),
+            value: "AMS1117-3.3".into(),
+            decision: BomDecision::Approved,
+            approver: "A. Engineer".into(),
+            note: Some("second source checked".into()),
+            at_unix_ms: 1_795_000_000_000,
+            revision: 4,
+            line: BomLineSnapshot {
+                designators: vec!["U1".into()],
+                manufacturer: Some("Advanced Monolithic Systems".into()),
+                mpn: Some("AMS1117-3.3".into()),
+                supplier_parts: [("distributor".to_string(), "C6186".to_string())].into(),
+                footprint: "SOT-223".into(),
+                datasheet: None,
+            },
+        });
+        let text = to_json(&q);
+        let back = from_json(&text).expect("a decision loads");
+        assert_eq!(back, q);
+        assert_eq!(to_json(&back), text, "byte-stable");
+
+        let mut bad = q.clone();
+        bad.bom_approvals[0].line.mpn = None;
+        bad.bom_approvals[0].approver = " ".into();
+        let Err(CoreError::Integrity(problems)) = from_json(&to_json(&bad)) else {
+            panic!("integrity must refuse an approval without approver or MPN");
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
     }
