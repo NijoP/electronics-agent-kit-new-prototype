@@ -15,6 +15,7 @@ mod pairs;
 pub mod pin_pad;
 mod planes;
 pub mod report;
+mod rf;
 pub mod sourcing;
 pub mod state;
 pub mod stress;
