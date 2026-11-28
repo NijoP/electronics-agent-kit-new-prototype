@@ -9,12 +9,14 @@
 //! running (no local builds): CI decides.
 
 use eak_core::geom::segment_segment_distance;
+use eak_core::pcb_objects::{Region, RegionObject};
 use eak_core::{
     CopperLayer, DiffPairRule, FootprintInstance, Insulation, InsulationStandard, NetClass, Point,
     Project, Rotation, Side, Stackup, Track, Via, FR4_ER,
 };
 use eak_engineering::clearance;
 use eak_engineering::copper::{self, ItemKind};
+use eak_engineering::impedance;
 use eak_engineering::router::{self, RouteResult, RouterOptions};
 use eak_validation::{drc, CheckState, Severity};
 
@@ -511,4 +513,322 @@ fn voltage_spacing_is_unknown_not_pass_while_an_input_is_undeclared() {
     let (s, why) = state(&no_v);
     assert_eq!(s, CheckState::Unknown, "{why}");
     assert!(why.contains("no declared voltage for: HV"), "{why}");
+}
+
+/// M7.11 RF board: a 50-ish ohm feed (class target = the IPC-2141A Top estimate at its width,
+/// 10 % tolerance) from header J1 to a chip-antenna part A1 whose footprint carries an antenna
+/// keep-out (synthetic test part and keep-out, not library data). Accepted when the feed and its
+/// ground route, nothing lands in the keep-out (DRC-033 PASS), the routed feed is within its
+/// impedance band (DRC-034 PASS) and DRC finds no clearance or short error.
+#[test]
+fn rf_feed_routes_to_an_antenna_part_within_its_impedance_and_keep_out() {
+    const FEED: &str = "RF_FEED";
+    const W: i64 = 300_000;
+    let st = four_layer();
+    let g = impedance::geometry(&st, CopperLayer::Top).expect("Top is a microstrip");
+    let z = impedance::z0(g, W).ohm().expect("inside the model");
+    let mut p = Project::new("rf");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 50.0),
+        Point::mm(0.0, 50.0),
+    ];
+    p.pcb.board.stackup = st;
+    let mut ant = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+    ant.id = "TEST_CHIP_ANTENNA".into();
+    ant.name = "Chip antenna (test part)".into();
+    ant.footprint.antenna_keepout = Some(eak_core::Rect {
+        min: Point::mm(-2.0, 3.0),
+        max: Point::mm(2.0, 6.0),
+    });
+    p.library.insert(ant.id.clone(), ant.clone());
+    place(&mut p, "J1", Point::mm(10.0, 30.0), Rotation::R0);
+    place(&mut p, "A1", Point::mm(40.0, 30.0), Rotation::R0);
+    p.pcb.footprints.get_mut("A1").unwrap().component_id = ant.id.clone();
+    // The upper pad of each carries the feed.
+    assign(&mut p, "J1", FEED, "GND", |c| -(c.y as f64));
+    assign(&mut p, "A1", FEED, "GND", |c| -(c.y as f64));
+    p.constraints.net_classes.push(NetClass {
+        name: "RF".into(),
+        track_width: W,
+        clearance: 200_000,
+        via_drill: 300_000,
+        via_diameter: 600_000,
+        nets: vec![FEED.into()],
+        target_z0_ohm: Some(z),
+        z0_tolerance_pct: Some(10.0),
+    });
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    commit(&mut p, &res);
+    let r = drc::run(&p);
+    for rule in ["DRC-033", "DRC-034"] {
+        let why = &r
+            .rule_results
+            .iter()
+            .find(|x| x.rule_id == rule)
+            .unwrap()
+            .reason;
+        assert_eq!(r.state_of(rule), CheckState::Pass, "{rule}: {why}");
+    }
+    let bad: Vec<String> = r
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| ["DRC-002", "DRC-003", "DRC-004"].contains(&f.rule_id.as_str()))
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// M7.11 blind/buried-via board: 6 layers (Top, In1 plane, In2, In3, In4 plane, Bottom), two
+/// SMD test parts (top-side pads only, synthetic test part), a Top track keep-out across the
+/// middle so the nets must change layer, a via keep-out on Bottom over the whole board so no
+/// through via fits, and one allowed blind span Top..In2. Accepted when both nets route using
+/// only blind Top..In2 vias, and DRC finds no clearance, short, unrouted or keep-out error.
+#[test]
+fn a_board_that_forbids_through_vias_routes_with_its_blind_span() {
+    let mut p = Project::new("blind");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 30.0),
+        Point::mm(0.0, 30.0),
+    ];
+    p.pcb.board.stackup = Stackup::multilayer(6, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER);
+    let mut smd = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+    smd.id = "TEST_SMD_2".into();
+    smd.name = "Two-pad SMD (test part)".into();
+    for pad in &mut smd.footprint.pads {
+        pad.kind = eak_core::PadKind::Smd;
+        pad.drill = None;
+    }
+    p.library.insert(smd.id.clone(), smd.clone());
+    for (id, x) in [("J1", 10.0), ("J2", 50.0)] {
+        place(&mut p, id, Point::mm(x, 15.0), Rotation::R0);
+        p.pcb.footprints.get_mut(id).unwrap().component_id = smd.id.clone();
+        assign(&mut p, id, "SIG", "AUX", |c| -(c.y as f64));
+    }
+    let span = eak_core::ViaSpanRule {
+        from: CopperLayer::Top,
+        to: CopperLayer::Inner(2),
+        drill: 300_000,
+        diameter: 600_000,
+    };
+    p.constraints.via_spans = vec![span];
+    for (id, layer, forbid, outline) in [
+        (
+            "ko_top",
+            CopperLayer::Top,
+            RegionObject::Tracks,
+            [(20.0, 0.0), (40.0, 0.0), (40.0, 30.0), (20.0, 30.0)],
+        ),
+        (
+            "ko_vias",
+            CopperLayer::Bottom,
+            RegionObject::Vias,
+            [(0.0, 0.0), (60.0, 0.0), (60.0, 30.0), (0.0, 30.0)],
+        ),
+    ] {
+        p.pcb.regions.insert(
+            id.into(),
+            Region {
+                id: id.into(),
+                name: id.into(),
+                outline: outline.map(|(x, y)| Point::mm(x, y)).to_vec(),
+                layers: vec![layer],
+                forbid: [forbid].into(),
+                min_track_width: None,
+                max_track_width: None,
+            },
+        );
+    }
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    assert!(!res.vias.is_empty(), "the nets must change layer");
+    for v in &res.vias {
+        assert_eq!(
+            (v.from, v.to),
+            (CopperLayer::Top, CopperLayer::Inner(2)),
+            "{v:?}"
+        );
+    }
+    // Commit with each via's own span (the shared `commit` writes through vias).
+    for (k, t) in res.tracks.iter().enumerate() {
+        let id = format!("trk{k}");
+        let track = Track {
+            id: id.clone(),
+            layer: t.layer,
+            width: t.width,
+            a: t.a,
+            b: t.b,
+            net: t.net.clone(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(id, track);
+    }
+    for (k, v) in res.vias.iter().enumerate() {
+        let id = format!("via{k}");
+        let via = Via {
+            id: id.clone(),
+            position: v.position,
+            drill: v.drill,
+            diameter: v.diameter,
+            net: v.net.clone(),
+            from: v.from,
+            to: v.to,
+        };
+        p.pcb.vias.insert(id, via);
+    }
+    let bad: Vec<String> = drc::run(&p)
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| {
+            ["DRC-002", "DRC-003", "DRC-004", "DRC-016", "DRC-021"].contains(&f.rule_id.as_str())
+        })
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// M7.11 mixed-signal board: 4 layers, In1 split into AGND (left) and DGND (right) and In2 GND
+/// under both. A declared high-speed clock (net class with a target impedance) runs between two
+/// headers over DGND, and an analog net between two headers over AGND. Accepted when everything
+/// routes, the clock never crosses the AGND/DGND split and always has reference copper (DRC-029
+/// and DRC-030 PASS), and DRC finds no clearance, short or unrouted error.
+#[test]
+fn a_mixed_signal_board_keeps_its_clock_over_the_digital_ground() {
+    let mut p = Project::new("mixed");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 40.0),
+        Point::mm(0.0, 40.0),
+    ];
+    p.pcb.board.stackup = four_layer();
+    for (id, at, first, second) in [
+        ("J1", (36.0, 10.0), "CLK", "DGND"),
+        ("J2", (54.0, 30.0), "CLK", "DGND"),
+        ("J3", (6.0, 10.0), "AIN", "AGND"),
+        ("J4", (24.0, 30.0), "AIN", "AGND"),
+    ] {
+        place(&mut p, id, Point::mm(at.0, at.1), Rotation::R0);
+        assign(&mut p, id, first, second, |c| -(c.y as f64));
+    }
+    let rect = |x0: f64, x1: f64| {
+        vec![
+            Point::mm(x0, 1.0),
+            Point::mm(x1, 1.0),
+            Point::mm(x1, 39.0),
+            Point::mm(x0, 39.0),
+        ]
+    };
+    for (id, layer, net, outline) in [
+        ("agnd", CopperLayer::Inner(1), "AGND", rect(1.0, 29.0)),
+        ("dgnd", CopperLayer::Inner(1), "DGND", rect(31.0, 59.0)),
+        ("gnd2", CopperLayer::Inner(2), "AGND", rect(1.0, 59.0)),
+    ] {
+        p.pcb.zones.insert(
+            id.into(),
+            eak_core::Zone {
+                id: id.into(),
+                layer,
+                net: net.into(),
+                outline,
+                clearance: 300_000,
+            },
+        );
+    }
+    p.constraints.net_classes.push(NetClass {
+        name: "CLOCK".into(),
+        track_width: 250_000,
+        clearance: 200_000,
+        via_drill: 300_000,
+        via_diameter: 600_000,
+        nets: vec!["CLK".into()],
+        target_z0_ohm: Some(50.0),
+        z0_tolerance_pct: None,
+    });
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    commit(&mut p, &res);
+    let r = drc::run(&p);
+    for rule in ["DRC-029", "DRC-030"] {
+        let why = &r
+            .rule_results
+            .iter()
+            .find(|x| x.rule_id == rule)
+            .unwrap()
+            .reason;
+        assert_eq!(r.state_of(rule), CheckState::Pass, "{rule}: {why}");
+    }
+    let bad: Vec<String> = r
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| ["DRC-002", "DRC-003", "DRC-004"].contains(&f.rule_id.as_str()))
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// M7.11 high-current board: a declared 3 A supply between two 5.08 mm screw terminals on a
+/// 2-layer 1 oz board. Accepted when it routes and DRC-008 (IPC-2221 track current for the
+/// declared current) PASSES on the committed copper, with no clearance, short or unrouted error.
+#[test]
+fn a_declared_high_current_net_is_routed_wide_enough() {
+    let mut p = Project::new("hc");
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(60.0, 0.0),
+        Point::mm(60.0, 30.0),
+        Point::mm(0.0, 30.0),
+    ];
+    p.pcb.board.stackup = Stackup::two_layer(1_600_000, 1.0, "FR-4", FR4_ER);
+    let term = eak_core::builtin::get("TERM_1x02_P5.08").unwrap();
+    p.library.insert(term.id.clone(), term.clone());
+    for (id, x) in [("J1", 10.0), ("J2", 50.0)] {
+        place(&mut p, id, Point::mm(x, 15.0), Rotation::R0);
+        p.pcb.footprints.get_mut(id).unwrap().component_id = term.id.clone();
+        assign(&mut p, id, "VIN", "GND", |c| -(c.y as f64));
+    }
+    p.constraints.net_currents_a.insert("VIN".into(), 3.0);
+    p.constraints.net_currents_a.insert("GND".into(), 3.0);
+    let res = router::route(&p, &RouterOptions::default());
+    assert!(
+        res.failed_connections.is_empty(),
+        "{:?}",
+        res.failed_connections
+    );
+    commit(&mut p, &res);
+    let r = drc::run(&p);
+    let why = &r
+        .rule_results
+        .iter()
+        .find(|x| x.rule_id == "DRC-008")
+        .unwrap()
+        .reason;
+    assert_eq!(r.state_of("DRC-008"), CheckState::Pass, "{why}");
+    let bad: Vec<String> = r
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| ["DRC-002", "DRC-003", "DRC-004", "DRC-008"].contains(&f.rule_id.as_str()))
+        .map(|f| f.message)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
 }
