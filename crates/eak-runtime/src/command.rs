@@ -88,6 +88,23 @@ pub enum Command {
     DeleteRequirementItem {
         item_id: Id,
     },
+    // ---- bench records (schema v12, ADR-0077)
+    /// Record one DC drop a person measured on a board built from `measurement.revision` (M9.8).
+    /// Only a person: an agent's call is refused. EAK stamps the time and revision; nothing is
+    /// measured, derived or checked for truth here, only that the record is well formed.
+    RecordBenchMeasurement {
+        measurement: Box<DropMeasurement>,
+    },
+    /// Record a rework, failure or observation lesson from a board (M9.8). Only a person.
+    RecordLesson {
+        kind: LessonKind,
+        text: String,
+        #[serde(default)]
+        board_serial: Option<String>,
+        #[serde(default)]
+        finding_ids: Vec<String>,
+        author: String,
+    },
     // ---- library
     /// Copy a built-in library component definition into the project library.
     ImportLibraryComponent {
@@ -746,6 +763,8 @@ impl Command {
             | ClearRequirementField { .. }
             | ResolveRequirementConflict { .. }
             | ClassifyDomain
+            | RecordBenchMeasurement { .. }
+            | RecordLesson { .. }
             | UpsertRequirementItem { .. }
             | ImportLibraryComponent { .. }
             | SetComponentProperties { .. }
@@ -1008,6 +1027,9 @@ pub fn human_only(p: &Project, cmd: &Command) -> Option<String> {
         Command::ResolveRequirementConflict { path, .. } => Some(format!(
             "only a person resolves the conflicting values of requirement {path}"
         )),
+        Command::RecordBenchMeasurement { .. } | Command::RecordLesson { .. } => {
+            Some("only a person records bench measurements and lessons from a board".into())
+        }
         Command::Batch { commands, .. } => commands.iter().find_map(|c| human_only(p, c)),
         _ => None,
     }
@@ -1563,6 +1585,47 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             p.requirement_set
                 .delete_item(item_id)
                 .map_err(requirement_error)?;
+        }
+        RecordBenchMeasurement { measurement } => {
+            if let Some(why) = measurement.problem() {
+                return Err(CommandError::Invalid(why));
+            }
+            if measurement.revision > p.revision {
+                return Err(CommandError::Invalid(format!(
+                    "board {} is from revision {}, later than this project's revision {}",
+                    measurement.board_serial, measurement.revision, p.revision
+                )));
+            }
+            p.bench.measurements.push(RecordedMeasurement {
+                measurement: (**measurement).clone(),
+                recorded_revision: p.revision + 1,
+                recorded_at_ms: now_ms_u64(),
+            });
+        }
+        RecordLesson {
+            kind,
+            text,
+            board_serial,
+            finding_ids,
+            author,
+        } => {
+            if text.trim().is_empty() || author.trim().is_empty() {
+                return Err(CommandError::Invalid(
+                    "a lesson needs its text and its author".into(),
+                ));
+            }
+            let id = new_id("lsn");
+            p.bench.lessons.push(Lesson {
+                id: id.clone(),
+                kind: *kind,
+                text: text.trim().into(),
+                board_serial: board_serial.clone(),
+                finding_ids: finding_ids.clone(),
+                author: author.trim().into(),
+                recorded_revision: p.revision + 1,
+                recorded_at_ms: now_ms_u64(),
+            });
+            created.push(id);
         }
         SetProjectProperty { key, value } => {
             let key = key.trim();

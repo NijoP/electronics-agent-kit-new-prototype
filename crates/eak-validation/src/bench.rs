@@ -1,36 +1,16 @@
-//! Predictions compared with bench measurements (M9.8 software, ADR-0076).
+//! Predictions compared with bench measurements (M9.8 software, ADR-0076, ADR-0077).
 //!
-//! EAK predicts the DC drop along a net's copper (the DRC-028 copper-network model). A person
-//! who measured a board supplies their measurements; each one is compared with the prediction
-//! for this exact revision at the measured current. Nothing here stores a measurement or
-//! fabricates one: with none supplied the report is `BLOCKED` (no board measured), and a
-//! measurement of a board built from another revision is refused, never compared.
+//! EAK predicts the DC drop along a net's copper (the DRC-028 copper-network model). The
+//! measurements are a person's: those recorded in the project (`RecordBenchMeasurement`) plus any
+//! supplied to the call. Each is compared with the prediction at the measured current. Nothing
+//! here measures, stores or fabricates a value: with no measurement of a board of this design the
+//! report is `BLOCKED`, and a board built from a design that has changed since is refused.
 
 use crate::report::project_hash;
-use eak_core::Project;
+pub use eak_core::DropMeasurement;
+use eak_core::{Lesson, Project};
 use eak_engineering::pathres;
 use serde::{Deserialize, Serialize};
-
-/// One DC drop a person measured on a board. Every field is theirs; none has a default.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DropMeasurement {
-    pub board_serial: String,
-    /// Revision and EAK-IR hash of the design the board was built from.
-    pub revision: u64,
-    pub input_sha256: String,
-    pub net: String,
-    /// Sink pad measured to, as `REFDES.PAD` (the label DRC-028 uses); the source is the net's
-    /// power-output pads.
-    pub to: String,
-    pub current_a: f64,
-    pub measured_v: f64,
-    /// The measurement's own ± uncertainty (instrument and method), as recorded.
-    pub uncertainty_v: f64,
-    pub instrument: String,
-    pub operator: String,
-    pub measured_at: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -41,7 +21,7 @@ pub enum Agreement {
     Disagrees,
     /// No prediction for this measurement; `reason` names the missing input.
     Unknown,
-    /// Not compared: the measurement is for another revision or is not a valid record.
+    /// Not compared: the board is not of this design, or the record is not well formed.
     Refused,
 }
 
@@ -56,6 +36,8 @@ pub struct Comparison {
     pub difference_v: Option<f64>,
     pub agreement: Agreement,
     pub reason: String,
+    /// True for a measurement recorded in the project, false for one supplied to the call.
+    pub recorded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,39 +45,31 @@ pub struct BenchReport {
     pub project_id: String,
     pub revision: u64,
     pub input_sha256: String,
-    /// `BLOCKED` when no measurement of a board of this revision was supplied, else `MEASURED`.
+    /// `BLOCKED` when no measurement of a board of this design exists, else `MEASURED`.
     pub status: String,
     pub comparisons: Vec<Comparison>,
     /// Nets with a declared current and a predicted path that no compared measurement covers.
     pub unmeasured: Vec<String>,
+    /// Rework, failure and observation lessons recorded in the project.
+    pub lessons: Vec<Lesson>,
     pub source: String,
     pub limitations: Vec<String>,
 }
 
-/// Why a measurement cannot be compared at all, if it cannot.
-fn refusal(m: &DropMeasurement, p: &Project, hash: &str) -> Option<String> {
-    if m.revision != p.revision || m.input_sha256 != hash {
-        return Some(format!(
-            "board {} was built from revision {} ({}), not this revision {} ({hash}): measure a board of this revision",
-            m.board_serial, m.revision, m.input_sha256, p.revision
-        ));
+/// Whether the board of `m` was built from the design `p` still is: `p` with its revision set
+/// back to the board's and its bench log as it stood then hashes to the board's EAK-IR hash.
+/// Recording measurements and lessons since does not change the design; any other edit does.
+fn same_design(p: &Project, m: &DropMeasurement) -> bool {
+    if m.revision > p.revision {
+        return false;
     }
-    if m.board_serial.trim().is_empty() || m.operator.trim().is_empty() {
-        return Some("board_serial and operator are required".into());
-    }
-    if !(m.current_a.is_finite() && m.current_a > 0.0) {
-        return Some(format!(
-            "current_a {} is not a positive current",
-            m.current_a
-        ));
-    }
-    if !(m.measured_v.is_finite() && m.uncertainty_v.is_finite() && m.uncertainty_v >= 0.0) {
-        return Some("measured_v and a non-negative uncertainty_v are required".into());
-    }
-    None
+    let mut then = p.clone();
+    then.revision = m.revision;
+    then.bench = p.bench.at(m.revision);
+    project_hash(&then) == m.input_sha256
 }
 
-/// Compare one valid measurement of this revision with the predicted drop.
+/// Compare one well-formed measurement of this design with the predicted drop.
 fn against_prediction(p: &Project, m: &DropMeasurement, c: &mut Comparison) {
     c.agreement = Agreement::Unknown;
     let path = match pathres::net_path(p, &m.net) {
@@ -136,29 +110,41 @@ fn against_prediction(p: &Project, m: &DropMeasurement, c: &mut Comparison) {
     );
 }
 
-/// Compare `measurements` with EAK's predicted DC drop for the current revision of `p`.
-pub fn compare(p: &Project, measurements: &[DropMeasurement]) -> BenchReport {
-    let hash = project_hash(p);
-    let comparisons: Vec<Comparison> = measurements
+fn compare_one(p: &Project, m: &DropMeasurement, recorded: bool) -> Comparison {
+    let mut c = Comparison {
+        board_serial: m.board_serial.clone(),
+        net: m.net.clone(),
+        to: m.to.clone(),
+        measured_v: m.measured_v,
+        uncertainty_v: m.uncertainty_v,
+        predicted_v: None,
+        difference_v: None,
+        agreement: Agreement::Refused,
+        reason: String::new(),
+        recorded,
+    };
+    if let Some(why) = m.problem() {
+        c.reason = why;
+    } else if !same_design(p, m) {
+        c.reason = format!(
+            "board {} was built from revision {} ({}); the design has changed since, so it is not compared with revision {}: measure a board of this revision",
+            m.board_serial, m.revision, m.input_sha256, p.revision
+        );
+    } else {
+        against_prediction(p, m, &mut c);
+    }
+    c
+}
+
+/// Compare the measurements recorded in `p`, then `supplied`, with EAK's predicted DC drop for
+/// the current design.
+pub fn compare(p: &Project, supplied: &[DropMeasurement]) -> BenchReport {
+    let comparisons: Vec<Comparison> = p
+        .bench
+        .measurements
         .iter()
-        .map(|m| {
-            let mut c = Comparison {
-                board_serial: m.board_serial.clone(),
-                net: m.net.clone(),
-                to: m.to.clone(),
-                measured_v: m.measured_v,
-                uncertainty_v: m.uncertainty_v,
-                predicted_v: None,
-                difference_v: None,
-                agreement: Agreement::Refused,
-                reason: String::new(),
-            };
-            match refusal(m, p, &hash) {
-                Some(why) => c.reason = why,
-                None => against_prediction(p, m, &mut c),
-            }
-            c
-        })
+        .map(|r| compare_one(p, &r.measurement, true))
+        .chain(supplied.iter().map(|m| compare_one(p, m, false)))
         .collect();
     let compared = |n: &str| {
         comparisons
@@ -179,14 +165,15 @@ pub fn compare(p: &Project, measurements: &[DropMeasurement]) -> BenchReport {
     BenchReport {
         project_id: p.id.clone(),
         revision: p.revision,
-        input_sha256: hash,
+        input_sha256: project_hash(p),
         status: if measured { "MEASURED" } else { "BLOCKED" }.into(),
         comparisons,
         unmeasured,
+        lessons: p.bench.lessons.clone(),
         source: pathres::SOURCE_PATH.into(),
         limitations: [
-            "EAK stores no measurement and has measured no board (M9.6/M9.7 BLOCKED); only supplied measurements are compared",
-            "measurements are the supplier's record, not verified by EAK",
+            "EAK measures nothing: only a person's recorded or supplied measurements are compared (no board fabricated: M9.6/M9.7 BLOCKED)",
+            "measurements are the person's record, not verified by EAK",
             "only the DC drop is predicted; temperature, ripple, RF and timing are not compared",
         ]
         .into_iter()

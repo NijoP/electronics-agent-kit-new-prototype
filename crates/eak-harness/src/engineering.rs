@@ -63,8 +63,8 @@ pub fn power_analysis(p: &Project) -> Result<Value, String> {
     Ok(v)
 }
 
-/// `bench_compare`: supplied bench measurements against the predicted DC drop (M9.8,
-/// ADR-0076). An empty list is allowed and gives the BLOCKED report.
+/// `bench_compare`: recorded and supplied bench measurements against the predicted DC drop
+/// (M9.8, ADR-0076/0077). An empty list compares only the recorded ones.
 pub fn bench_compare(p: &Project, args: &Value) -> Result<Value, String> {
     let list = args
         .get("measurements")

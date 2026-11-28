@@ -173,7 +173,7 @@ fn bench_comparison_is_blocked_without_a_measurement() {
     assert!(r
         .limitations
         .iter()
-        .any(|l| l.contains("EAK stores no measurement")));
+        .any(|l| l.contains("EAK measures nothing")));
 }
 
 #[test]
@@ -214,4 +214,99 @@ fn bench_measurements_agree_disagree_or_are_refused() {
     assert!(r.comparisons[0]
         .reason
         .contains("no single power-output part"));
+}
+
+/// M9.8 (ADR-0077): only a person records bench data through the engine; a recorded measurement
+/// of the sample board still compares after its own recording, and is refused once the design
+/// changes. The measured value here is test data set equal to the prediction, not a board's.
+#[test]
+fn bench_records_are_a_persons_and_bind_to_the_design() {
+    use eak_runtime::command::Command as C;
+    use eak_runtime::{fixtures, Actor, Approval, CommandRequest, Engine, OperationClass};
+    let exec = |e: &mut Engine, actor: Actor, command: C| {
+        let approval = Some(Approval {
+            approved_by: "user".into(),
+            max_class: OperationClass::Destructive,
+            note: String::new(),
+        });
+        e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor,
+            command,
+            approval,
+        })
+    };
+    let mut e = Engine::in_memory(Project::new("bench"));
+    fixtures::build_schematic(&mut e).unwrap();
+    fixtures::build_pcb(&mut e).unwrap();
+    fixtures::declare_check_inputs(&mut e).unwrap();
+    let built = e.project().clone();
+    let path = eak_engineering::pathres::net_path(&built, "+3V3").expect("+3V3 copper path");
+    let worst = path.worst().expect("a sink pad").clone();
+    let mut m = measured(&built, 0.3 * worst.resistance_ohm);
+    m.net = "+3V3".into();
+    m.to = worst.to.clone();
+    m.current_a = 0.3;
+    m.uncertainty_v = 1e-6;
+    let record = C::RecordBenchMeasurement {
+        measurement: Box::new(m.clone()),
+    };
+    let lesson = C::RecordLesson {
+        kind: eak_core::LessonKind::Observation,
+        text: "regulator tab warm at 0.3 A".into(),
+        board_serial: Some("SN-1".into()),
+        finding_ids: vec![],
+        author: "test".into(),
+    };
+
+    for cmd in [record.clone(), lesson.clone()] {
+        let r = exec(&mut e, Actor::agent("bot"), cmd);
+        assert!(!r.accepted, "an agent recorded bench data");
+        assert!(
+            format!("{:?}", r.error).contains("only a person"),
+            "{:?}",
+            r.error
+        );
+    }
+    assert!(e.project().bench.is_empty());
+    let mut future = m.clone();
+    future.revision = built.revision + 1;
+    let r = exec(
+        &mut e,
+        Actor::human(),
+        C::RecordBenchMeasurement {
+            measurement: Box::new(future),
+        },
+    );
+    assert!(!r.accepted, "a board from a later revision was recorded");
+
+    assert!(exec(&mut e, Actor::human(), record).accepted);
+    let r = exec(&mut e, Actor::human(), lesson);
+    assert!(
+        r.accepted && r.created[0].starts_with("lsn"),
+        "{:?}",
+        r.error
+    );
+    let rep = bench::compare(e.project(), &[]);
+    assert_eq!(rep.status, "MEASURED");
+    assert_eq!(rep.lessons.len(), 1);
+    let c = &rep.comparisons[0];
+    assert!(c.recorded);
+    assert_eq!(c.agreement, bench::Agreement::Agrees, "{}", c.reason);
+
+    // A design edit after the board was built: the record stays, the comparison is refused.
+    let r = exec(
+        &mut e,
+        Actor::human(),
+        C::SetNetCurrent {
+            net: "+3V3".into(),
+            amps: Some(0.31),
+        },
+    );
+    assert!(r.accepted, "{:?}", r.error);
+    let rep = bench::compare(e.project(), &[]);
+    assert_eq!(e.project().bench.measurements.len(), 1);
+    assert_eq!(rep.comparisons[0].agreement, bench::Agreement::Refused);
+    assert!(rep.comparisons[0].reason.contains("design has changed"));
+    assert_eq!(rep.status, "BLOCKED");
 }

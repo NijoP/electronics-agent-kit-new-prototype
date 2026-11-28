@@ -38,3 +38,7 @@
   compare yet.
 - The records are the supplier's. EAK checks that they are well formed and bound to the
   revision, not that they are true.
+
+## Addendum (2026-11-28)
+ADR-0077 stores the measurements in the project (schema v12) and moves `DropMeasurement` to
+`eak-core`; `compare` takes the recorded ones first, then the supplied ones.

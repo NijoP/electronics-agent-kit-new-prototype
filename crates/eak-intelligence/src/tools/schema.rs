@@ -364,6 +364,47 @@ pub fn req_item_kind() -> Value {
     enumeration(&["rail", "interface"], "requirement item kind")
 }
 
+/// `eak_core::DropMeasurement` (schema v12, ADR-0077): every field required.
+pub fn drop_measurement() -> Value {
+    obj(
+        &[
+            ("board_serial", string("serial of the measured board")),
+            (
+                "revision",
+                integer("revision of the design the board was built from"),
+            ),
+            (
+                "input_sha256",
+                string("EAK-IR hash of that revision (the package manifest's input_sha256)"),
+            ),
+            ("net", string("net measured")),
+            ("to", string("sink pad measured to, REFDES.PAD")),
+            ("current_a", number("current during the measurement, A")),
+            ("measured_v", number("measured drop, V")),
+            (
+                "uncertainty_v",
+                number("the measurement's own +/- uncertainty, V"),
+            ),
+            ("instrument", string("instrument used")),
+            ("operator", string("person who measured")),
+            ("measured_at", string("when it was measured")),
+        ],
+        &[
+            "board_serial",
+            "revision",
+            "input_sha256",
+            "net",
+            "to",
+            "current_a",
+            "measured_v",
+            "uncertainty_v",
+            "instrument",
+            "operator",
+            "measured_at",
+        ],
+    )
+}
+
 /// `BTreeMap<String, f64>`.
 fn number_map(desc: &str) -> Value {
     json!({"type": "object", "additionalProperties": number(desc), "description": desc})

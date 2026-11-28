@@ -261,7 +261,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "bench_compare",
         Read,
-        "Compare DC drops a person measured on a board with EAK's predicted drop (DRC-028 copper model) for this revision at the measured current: AGREES / DISAGREES (outside the measurement's own uncertainty) / UNKNOWN (missing model input) / REFUSED (another revision or an invalid record). Stores nothing; with no measurement the report is BLOCKED.",
+        "Compare DC drops a person measured on a board with EAK's predicted drop (DRC-028 copper model) for the current design at the measured current: AGREES / DISAGREES (outside the measurement's own uncertainty) / UNKNOWN (missing model input) / REFUSED (a board of a design changed since, or an invalid record). Compares the measurements recorded in the project (RecordBenchMeasurement, a person only) and those supplied here, and lists the recorded lessons; stores nothing itself; with no measurement of a board of this design the report is BLOCKED.",
         props(
             json!({"measurements": {"type": "array", "items": {"type": "object"}, "description": "DropMeasurement records: board_serial, revision, input_sha256, net, to (REFDES.PAD), current_a, measured_v, uncertainty_v, instrument, operator, measured_at"}}),
             &["measurements"],
