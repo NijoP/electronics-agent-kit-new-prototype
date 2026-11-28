@@ -264,6 +264,7 @@ fn criteria(
                 "net_connectivity",
                 "schematic and board connectivity agree",
             ),
+            gate(g, "schematic_erc", "schematic ERC finds no error"),
             c(
                 "no_conflicts",
                 "no conflicting requirement constraints",

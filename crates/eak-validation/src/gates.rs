@@ -454,12 +454,35 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
 
     // Part stress (ERC-011, ERC-022..024): an exceeded rating fails; a part that could not be
     // evaluated (no rating, an undeclared net, only an upper bound) leaves the gate UNKNOWN.
+    let erc_r = erc::run(&at_defaults);
+    const RATING_RULES: [&str; 4] = ["ERC-011", "ERC-022", "ERC-023", "ERC-024"];
     gates.push(rules_gate(
         "part_ratings",
         "Part voltage, current and power ratings hold under the declared net conditions",
-        &erc::run(&at_defaults),
-        &["ERC-011", "ERC-022", "ERC-023", "ERC-024"],
+        &erc_r,
+        &RATING_RULES,
     ));
+
+    // Schematic ERC (M6.5): every ERC rule that is not a part-stress rule (connectivity, drivers,
+    // annotation, labels, buses, pin conflicts, decoupling) fails the gate on an error finding;
+    // with no symbols ERC evaluated nothing, so the gate is UNKNOWN, never PASS.
+    let stress: Vec<String> = crate::stress::rules().into_iter().map(|r| r.id).collect();
+    let schematic_rules: Vec<&str> = erc_r
+        .rules
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| !RATING_RULES.contains(id) && !stress.iter().any(|s| s.as_str() == *id))
+        .collect();
+    let mut g = rules_gate(
+        "schematic_erc",
+        "Schematic ERC finds no error (connectivity, drivers, annotation, labels, buses)",
+        &erc_r,
+        &schematic_rules,
+    );
+    if p.schematic.symbols.is_empty() {
+        unknown_unless_failed(&mut g, "no schematic symbols: ERC evaluated nothing");
+    }
+    gates.push(g);
 
     // Mechanical fit (MECH-001..004): height limits, body collisions, 3D data and the declared
     // enclosure mounting holes; UNKNOWN when a limit, the enclosure or body data is missing.
@@ -564,6 +587,7 @@ mod tests {
         assert_eq!(state(&r, "fabricator_capability"), GateState::Unknown);
         assert_eq!(state(&r, "board_outline"), GateState::Fail);
         assert_eq!(state(&r, "return_path_continuity"), GateState::Unknown);
+        assert_eq!(state(&r, "schematic_erc"), GateState::Unknown);
         assert!(r.is_current_for(&p));
     }
 
