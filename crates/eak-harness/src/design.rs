@@ -936,56 +936,161 @@ fn merge_intent(root: &Path, new: &BTreeMap<String, String>) -> Result<Vec<Value
     Ok(replaced)
 }
 
-/// Steps S11-S12: rebuild the netlist from EAK-IR and compare every intended pin with it.
+/// The read-back net of a pin, "" when it is on no net (a lone unlabelled pin is its own net).
+fn net_of<'a>(nl: &'a netlist::Netlist, sym: &str, pin: &str) -> &'a str {
+    nl.pin_net
+        .get(&(sym.to_string(), pin.to_string()))
+        .filter(|n| {
+            nl.nets
+                .get(n.as_str())
+                .is_some_and(|x| x.pins.len() > 1 || !x.label_ids.is_empty())
+        })
+        .map_or("", String::as_str)
+}
+
+/// Steps S11-S12 (M6.3): rebuild the netlist from EAK-IR and compare it pin by pin with the
+/// intent, in both directions. Intended -> read-back: every intended pin must exist and sit on
+/// its intended net. Read-back -> intended: a connected pin the intent does not list is
+/// unverified (a warning when it shares a net with intended pins), two intended nets on one
+/// read-back net are a short and one intended net over several read-back nets is an open.
+/// The summary is PASS only when every connected pin is intended and verified; no intent is
+/// UNKNOWN, never a pass.
 fn intent_readback(
     p: &Project,
     nl: &netlist::Netlist,
     intent: &BTreeMap<String, String>,
-) -> Vec<Finding> {
+) -> (Vec<Finding>, Value) {
     let mut out = vec![];
+    let mut push = |id: String, severity: &str, msg: String, fix: Option<String>| {
+        let mut f = finding(id, severity, msg);
+        f.source = "intent".into();
+        f.suggested_fix = fix;
+        out.push(f);
+    };
+    let refdes: BTreeMap<&str, &str> = p
+        .schematic
+        .symbols
+        .values()
+        .map(|s| (s.id.as_str(), s.refdes.as_str()))
+        .collect();
+    // Intended net -> read-back net ("" = on no net) -> intended pins.
+    let mut groups: BTreeMap<&str, BTreeMap<&str, Vec<&str>>> = BTreeMap::new();
+    let mut verified = 0usize;
     for (key, net) in intent {
         let Some((r, n)) = split_pin(key) else {
+            let msg = format!("intent pin {key:?} on {net} is not \"REFDES.PIN\"");
+            push(format!("intent-malformed-pin:{key}"), "error", msg, None);
             continue;
         };
         let Some(s) = p.schematic.symbols.values().find(|s| s.refdes == r) else {
-            let mut f = finding(
-                format!("intent-part-missing:{r}"),
-                "error",
-                format!("intent names {key} on {net} but no symbol {r} exists"),
-            );
-            f.source = "intent".into();
-            out.push(f);
+            let msg = format!("intent names {key} on {net} but no symbol {r} exists");
+            push(format!("intent-part-missing:{r}"), "error", msg, None);
             continue;
         };
         if !component_def(p, &s.component_id).is_some_and(|d| d.pin(n).is_some()) {
-            let mut f = finding(
-                format!("pin-not-on-component:{key}"),
-                "error",
-                format!("{r} ({}) has no pin {n}", s.component_id),
-            );
-            f.source = "intent".into();
-            out.push(f);
+            let msg = format!("{r} ({}) has no pin {n}", s.component_id);
+            push(format!("pin-not-on-component:{key}"), "error", msg, None);
             continue;
         }
-        let actual = nl.pin_net.get(&(s.id.clone(), n.to_string()));
-        if actual.map(String::as_str) != Some(net.as_str()) {
-            let mut f = finding(
-                format!("intent-mismatch:{key}"),
-                "error",
-                format!(
-                    "{key} is on {} in the read-back netlist; intended {net}",
-                    actual.map(String::as_str).unwrap_or("no net")
-                ),
+        let actual = net_of(nl, &s.id, n);
+        groups
+            .entry(net.as_str())
+            .or_default()
+            .entry(actual)
+            .or_default()
+            .push(key.as_str());
+        if actual == net.as_str() {
+            verified += 1;
+            continue;
+        }
+        let msg = format!(
+            "{key} is on {} in the read-back netlist; intended {net}",
+            if actual.is_empty() { "no net" } else { actual }
+        );
+        let fix = format!(
+            "LabelPin {{symbol_id: {:?}, pin: {n:?}, name: {net:?}}}",
+            s.id
+        );
+        push(format!("intent-mismatch:{key}"), "error", msg, Some(fix));
+    }
+    let mut on_actual: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (net, by_actual) in &groups {
+        for actual in by_actual.keys().filter(|a| !a.is_empty()) {
+            on_actual.entry(*actual).or_default().push(*net);
+        }
+        if by_actual.len() > 1 {
+            let parts: Vec<String> = by_actual
+                .iter()
+                .map(|(a, pins)| {
+                    let a = if a.is_empty() { "no net" } else { *a };
+                    format!("{a} ({})", pins.join(", "))
+                })
+                .collect();
+            let msg = format!(
+                "intended net {net} is open: it reads back as {}",
+                parts.join(" and ")
             );
-            f.source = "intent".into();
-            f.suggested_fix = Some(format!(
-                "LabelPin {{symbol_id: {:?}, pin: {n:?}, name: {net:?}}}",
-                s.id
-            ));
-            out.push(f);
+            push(format!("intent-net-split:{net}"), "error", msg, None);
         }
     }
-    out
+    for (actual, nets) in on_actual.iter().filter(|(_, n)| n.len() > 1) {
+        let msg = format!(
+            "read-back net {actual} shorts intended nets {}",
+            nets.join(", ")
+        );
+        push(format!("intent-net-short:{actual}"), "error", msg, None);
+    }
+    // Connected pins the intent does not list.
+    let mut unlisted = vec![];
+    for (sym, pin) in nl.pin_net.keys() {
+        let (Some(r), actual) = (refdes.get(sym.as_str()), net_of(nl, sym, pin)) else {
+            continue;
+        };
+        if actual.is_empty() {
+            continue;
+        }
+        let key = format!("{r}.{pin}");
+        if intent.contains_key(&key) {
+            continue;
+        }
+        if let Some(nets) = on_actual.get(actual) {
+            let msg = format!(
+                "{key} is on {actual} with intended pins of {}, but the intent does not list it",
+                nets.join(", ")
+            );
+            let fix = format!("add {key} to the plan intent of {actual}, or disconnect it");
+            push(
+                format!("intent-unlisted-pin:{key}"),
+                "warning",
+                msg,
+                Some(fix),
+            );
+        }
+        unlisted.push(key);
+    }
+    let errors = out.iter().filter(|f| f.severity == "error").count();
+    let status = if intent.is_empty() {
+        "unknown"
+    } else if errors > 0 {
+        "fail"
+    } else if unlisted.is_empty() {
+        "pass"
+    } else {
+        "incomplete"
+    };
+    let summary = json!({
+        "status": status,
+        "intended_pins": intent.len(),
+        "verified_pins": verified,
+        "errors": errors,
+        "unlisted_connected_pins": unlisted,
+        "basis": "pin-by-pin comparison of the plan intent with the netlist rebuilt from EAK-IR (eak_engineering::netlist)",
+        "limitations": [
+            "net identity is by name: an intended net must carry its intended name in the schematic",
+            "pins on no net are only checked when the intent lists them",
+        ],
+    });
+    (out, summary)
 }
 
 /// Component intelligence (DESK component-selection model): MPN/datasheet evidence and
@@ -1362,7 +1467,15 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
     Ok(v)
 }
 
-type Assessment = (Value, Vec<CriterionResult>, Vec<Finding>, Value, Vec<Value>);
+/// Checks, criteria, findings, stored spec, components and the intent read-back summary.
+type Assessment = (
+    Value,
+    Vec<CriterionResult>,
+    Vec<Finding>,
+    Value,
+    Vec<Value>,
+    Value,
+);
 
 /// Run every check and evaluate the spec; shared by validate and report.
 fn assess(engine: &mut Engine, root: &Path) -> Result<Assessment, Fail> {
@@ -1373,10 +1486,11 @@ fn assess(engine: &mut Engine, root: &Path) -> Result<Assessment, Fail> {
     let (criteria, mut findings) = evaluate(p, &spec, &check_totals(&checks), simulated);
     // Schematic mental model S11-S12 and component intelligence on the read-back netlist.
     let nl = netlist::build(p);
-    findings.extend(intent_readback(p, &nl, &load_intent(root)));
+    let (intent_findings, intent_check) = intent_readback(p, &nl, &load_intent(root));
+    findings.extend(intent_findings);
     let (components, component_findings) = component_evidence(p, &nl, &spec);
     findings.extend(component_findings);
-    Ok((checks, criteria, findings, stored, components))
+    Ok((checks, criteria, findings, stored, components, intent_check))
 }
 
 fn error_count(checks: &Value, criteria: &[CriterionResult], findings: &[Finding]) -> u64 {
@@ -1386,7 +1500,7 @@ fn error_count(checks: &Value, criteria: &[CriterionResult], findings: &[Finding
 }
 
 fn validate(engine: &mut Engine, ctx: &CallContext, root: &Path) -> Result<Value, Fail> {
-    let (checks, criteria, findings, stored, components) = assess(engine, root)?;
+    let (checks, criteria, findings, stored, components, intent_check) = assess(engine, root)?;
     let revision = engine.project().revision;
     let errors = error_count(&checks, &criteria, &findings);
     let mut out = json!({
@@ -1396,6 +1510,7 @@ fn validate(engine: &mut Engine, ctx: &CallContext, root: &Path) -> Result<Value
         "criteria": criteria,
         "findings": findings,
         "components": components,
+        "intent_check": intent_check,
         "reports": checks["reports"],
         "note": "deterministic results only; a clean result does not prove the design correct (see each report's not_implemented and limitations)",
     });
@@ -1539,7 +1654,7 @@ fn label_name(l: Label) -> String {
 }
 
 fn report(engine: &mut Engine, root: &Path) -> Result<Value, Fail> {
-    let (checks, criteria, findings, stored, components) = assess(engine, root)?;
+    let (checks, criteria, findings, stored, components, intent_check) = assess(engine, root)?;
     let p = engine.project();
     let revision = p.revision;
     let simulated = engine.dir().is_some_and(|d| simulated_at(d, revision));
@@ -1570,6 +1685,7 @@ fn report(engine: &mut Engine, root: &Path) -> Result<Value, Fail> {
         "criteria": criteria,
         "findings": findings,
         "components": components,
+        "intent_check": intent_check,
         "claims": claims,
         "checks": checks["reports"].as_array().map(|a| a.iter().map(|r| json!({
             "check": r["check"], "errors": r["errors"], "warnings": r["warnings"],
@@ -1774,10 +1890,118 @@ mod tests {
         let nl = netlist::build(&p);
         let mut intent = BTreeMap::new();
         intent.insert("U1.2".to_string(), "VIN".to_string());
-        let f = intent_readback(&p, &nl, &intent);
+        let (f, summary) = intent_readback(&p, &nl, &intent);
         assert_eq!(f[0].id, "intent-part-missing:U1");
+        assert_eq!(summary["status"], "fail");
+        intent.insert("U1".to_string(), "VIN".to_string());
+        let (f, _) = intent_readback(&p, &nl, &intent);
+        assert!(f.iter().any(|f| f.id == "intent-malformed-pin:U1"));
         assert_eq!(split_pin("U1.2"), Some(("U1", "2")));
         assert_eq!(split_pin("U1"), None);
+    }
+
+    /// A 0603 resistor `refdes` at `x` mm whose listed pins carry global labels.
+    fn labelled(p: &mut Project, refdes: &str, x: f64, labels: &[(&str, &str)]) {
+        use eak_core::{LabelKind, NetLabel, NetScope, Point, Rotation, SymbolInstance};
+        let def = eak_core::builtin::get("R_0603").unwrap();
+        p.library.insert(def.id.clone(), def);
+        let sheet = p.schematic.sheets.keys().next().unwrap().clone();
+        let s = SymbolInstance {
+            id: format!("sym_{refdes}"),
+            sheet_id: sheet.clone(),
+            component_id: "R_0603".into(),
+            refdes: refdes.into(),
+            value: "1k".into(),
+            position: Point::mm(x, 0.0),
+            rotation: Rotation::R0,
+            mirror: false,
+            field_visibility: Default::default(),
+        };
+        for (pin, name) in labels {
+            let id = format!("lbl_{refdes}_{pin}");
+            let label = NetLabel {
+                id: id.clone(),
+                sheet_id: sheet.clone(),
+                name: (*name).into(),
+                position: p.pin_position(&s, pin).unwrap(),
+                kind: LabelKind::Net,
+                scope: NetScope::Global,
+                power_style: None,
+            };
+            p.schematic.labels.insert(id, label);
+        }
+        p.schematic.symbols.insert(s.id.clone(), s);
+    }
+
+    fn intent_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn ids(f: &[Finding]) -> Vec<&str> {
+        f.iter().map(|f| f.id.as_str()).collect()
+    }
+
+    /// Two resistors whose pin 1 shares SDA; pin 2 of each is unconnected.
+    fn sda_pair() -> Project {
+        let mut p = Project::new("t");
+        labelled(&mut p, "R1", 0.0, &[("1", "SDA")]);
+        labelled(&mut p, "R2", 20.0, &[("1", "SDA")]);
+        p
+    }
+
+    #[test]
+    fn intent_readback_passes_only_when_every_connected_pin_is_intended() {
+        let p = sda_pair();
+        let nl = netlist::build(&p);
+        let (f, s) = intent_readback(&p, &nl, &intent_of(&[("R1.1", "SDA"), ("R2.1", "SDA")]));
+        assert!(f.is_empty(), "{:?}", ids(&f));
+        assert_eq!(s["status"], "pass");
+        assert_eq!(s["verified_pins"], 2);
+        // No intent: UNKNOWN, never a pass.
+        let (f, s) = intent_readback(&p, &nl, &BTreeMap::new());
+        assert!(f.is_empty());
+        assert_eq!(s["status"], "unknown");
+        assert_eq!(s["unlisted_connected_pins"], json!(["R1.1", "R2.1"]));
+    }
+
+    #[test]
+    fn intent_readback_reports_a_short_between_intended_nets() {
+        let p = sda_pair();
+        let nl = netlist::build(&p);
+        let (f, s) = intent_readback(&p, &nl, &intent_of(&[("R1.1", "SDA"), ("R2.1", "SCL")]));
+        let ids = ids(&f);
+        assert!(ids.contains(&"intent-mismatch:R2.1"), "{ids:?}");
+        assert!(ids.contains(&"intent-net-short:SDA"), "{ids:?}");
+        assert_eq!(s["status"], "fail");
+    }
+
+    #[test]
+    fn intent_readback_reports_an_open_intended_net() {
+        let mut p = Project::new("t");
+        labelled(&mut p, "R1", 0.0, &[("1", "VIN")]);
+        labelled(&mut p, "R2", 20.0, &[]);
+        let nl = netlist::build(&p);
+        let (f, s) = intent_readback(&p, &nl, &intent_of(&[("R1.1", "VIN"), ("R2.1", "VIN")]));
+        let ids = ids(&f);
+        assert!(ids.contains(&"intent-mismatch:R2.1"), "{ids:?}");
+        assert!(ids.contains(&"intent-net-split:VIN"), "{ids:?}");
+        assert!(f.iter().any(|f| f.message.contains("R2.1 is on no net")));
+        assert_eq!(s["status"], "fail");
+    }
+
+    #[test]
+    fn intent_readback_warns_on_unlisted_pins_of_an_intended_net() {
+        let mut p = sda_pair();
+        labelled(&mut p, "R3", 40.0, &[("1", "SDA")]);
+        let nl = netlist::build(&p);
+        let (f, s) = intent_readback(&p, &nl, &intent_of(&[("R1.1", "SDA"), ("R2.1", "SDA")]));
+        assert_eq!(ids(&f), vec!["intent-unlisted-pin:R3.1"]);
+        assert_eq!(f[0].severity, "warning");
+        assert_eq!(s["status"], "incomplete");
+        assert_eq!(s["errors"], 0);
     }
 
     #[test]
