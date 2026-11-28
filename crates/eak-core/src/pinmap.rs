@@ -183,6 +183,7 @@ mod tests {
             courtyard_half_w: 2_000_000,
             courtyard_half_h: 2_000_000,
             body_height: None,
+            antenna_keepout: None,
         }
     }
 

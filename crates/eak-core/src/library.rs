@@ -228,6 +228,11 @@ pub struct FootprintDef {
     pub courtyard_half_h: Nm,
     /// Body height above board for 3D / mechanical checks; `None` means unknown.
     pub body_height: Option<Nm>,
+    /// Area (footprint-local, unrotated, top-side view) of an integrated antenna that copper and
+    /// parts must stay off on every layer, from the part's datasheet (schema v13, ADR-0062).
+    /// `None` = the footprint carries none (an antenna part without it leaves DRC-033 UNKNOWN).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antenna_keepout: Option<crate::geom::Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -523,6 +528,11 @@ impl ComponentDef {
         let mut out = Vec::new();
         if self.symbol.pins.is_empty() {
             out.push(format!("{}: symbol has no pins", self.id));
+        }
+        if let Some(k) = self.footprint.antenna_keepout {
+            if k.min.x >= k.max.x || k.min.y >= k.max.y {
+                out.push(format!("{}: antenna keep-out has no area", self.id));
+            }
         }
         for (i, g) in self.symbol.graphics.iter().enumerate() {
             for problem in g.validate() {

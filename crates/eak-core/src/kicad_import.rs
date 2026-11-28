@@ -899,6 +899,7 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
                 courtyard_half_w: mm_nm(court_w),
                 courtyard_half_h: mm_nm(court_h),
                 body_height: None,
+                antenna_keepout: None,
             },
             description,
             model_path,

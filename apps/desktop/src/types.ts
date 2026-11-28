@@ -1197,6 +1197,8 @@ export interface FootprintDef {
   courtyard_half_w: number;
   courtyard_half_h: number;
   body_height: number | null;
+  /** Integrated-antenna keep-out, footprint-local (schema v13, ADR-0062); absent = none. */
+  antenna_keepout?: { min: Point; max: Point };
 }
 export interface Rating { name: string; value: number; unit: string; source: string; verified: boolean }
 export interface SymbolDef {

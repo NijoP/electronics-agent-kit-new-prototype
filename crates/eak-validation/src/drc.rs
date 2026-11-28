@@ -952,7 +952,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     // DRC-029..032: reference planes of declared high-speed nets, plane islands (M7.6).
     let plane_gaps = crate::planes::check(p, geo, &mut f);
     // DRC-033: antenna parts have a declared keep-out region (M7.8).
-    let rf_gaps = crate::rf::check(p);
+    let rf_gaps = crate::rf::check(p, items, &mut f);
     // DRC-034: single-ended impedance against the declared class tolerance (M7.9).
     let z0_gaps = crate::z0::check(p, &mut f);
 
@@ -1313,7 +1313,7 @@ fn region_width_range(r: &eak_core::Region) -> String {
 /// Distance from a copper core to the boundary of the closed `ring`, with a point to report it
 /// at; minus infinity when the core reaches inside the ring (or the ring lies inside a polygon
 /// core).
-fn core_to_ring(core: &Core, ring: &[Point]) -> (f64, Point) {
+pub(crate) fn core_to_ring(core: &Core, ring: &[Point]) -> (f64, Point) {
     let segs: Vec<(Point, Point)> = match core {
         Core::Segment(a, b) => vec![(*a, *b)],
         Core::Polygon(poly) => (0..poly.len())

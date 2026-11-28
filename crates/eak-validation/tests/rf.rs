@@ -1,11 +1,12 @@
-//! M7.8 increment 1: DRC-033 antenna keep-out declared. Footprint-carried antenna keep-outs are
-//! NOT IMPLEMENTED, so a module antenna area nobody declared is UNKNOWN (never PASS); a declared
+//! M7.8: DRC-033 antenna keep-out. A footprint-carried keep-out (schema v13) is checked against
+//! other copper; without one (the built-in module records no outline yet) the antenna area is
+//! only enforced through a declared region: undeclared = UNKNOWN (never PASS); a declared
 //! all-layer keep-out region over the module lets DRC-033 pass (DRC-021 enforces the region).
 //! Written without running (no local builds): CI decides.
 
 use eak_core::pcb_objects::{Region, RegionObject};
-use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rotation, Side};
-use eak_validation::{drc, CheckState};
+use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rect, Rotation, Side, Track};
+use eak_validation::{drc, CheckState, Severity};
 
 fn board() -> Project {
     let mut p = Project::new("rf");
@@ -90,4 +91,38 @@ fn a_board_without_an_antenna_part_does_not_apply() {
     let mut p = board();
     p.pcb.footprints.clear();
     assert_eq!(drc::run(&p).state_of("DRC-033"), CheckState::NotApplicable);
+}
+
+#[test]
+fn copper_inside_a_footprint_carried_antenna_keep_out_fails() {
+    // Synthetic test data: the module with a keep-out over its +Y end (footprint-local).
+    let mut p = board();
+    let def = p.library.values_mut().next().unwrap();
+    def.footprint.antenna_keepout = Some(Rect {
+        min: Point::mm(-5.0, 3.0),
+        max: Point::mm(5.0, 8.0),
+    });
+    assert_eq!(drc::run(&p).state_of("DRC-033"), CheckState::Pass);
+
+    // A track on Bottom straight under the antenna (board y 23..28 mm at x 20).
+    p.pcb.tracks.insert(
+        "t".into(),
+        Track {
+            id: "t".into(),
+            layer: CopperLayer::Bottom,
+            width: 250_000,
+            a: Point::mm(10.0, 25.0),
+            b: Point::mm(30.0, 25.0),
+            net: "N".into(),
+            arc_deg: None,
+        },
+    );
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-033"), CheckState::Fail);
+    let f = r
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "DRC-033" && f.severity == Severity::Error)
+        .expect("a keep-out finding");
+    assert_eq!(f.objects, vec!["t".to_string(), "U1".to_string()]);
 }

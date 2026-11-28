@@ -107,6 +107,7 @@ pub fn default_footprint_for_pins(name: &str, pins: &[SymbolPin]) -> FootprintDe
         courtyard_half_w: max_x + 500_000,
         courtyard_half_h: max_y + 500_000,
         body_height: None,
+        antenna_keepout: None,
     }
 }
 

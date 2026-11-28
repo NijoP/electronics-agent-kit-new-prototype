@@ -49,6 +49,10 @@
 //!   is new and absent means undeclared: DRC-034 is UNKNOWN, never PASS, exactly the v11 meaning.
 //!   Only the version number changes; a v12 file is refused by v11 builds, which would silently
 //!   drop the declared tolerance.
+//! * v12 → v13 (ADR-0062): a library footprint's `antenna_keepout` (integrated-antenna area from the
+//!   datasheet) is new and absent means the footprint carries none: DRC-033 then needs a declared
+//!   keep-out region, exactly the v12 meaning. Only the version number changes; a v13 file is refused
+//!   by v12 builds, which would silently drop the keep-out.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -81,9 +85,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v11 → v12 only add optional data: the version number is all that changes.
-    if found <= 11 {
-        raw["schema_version"] = Value::from(12);
+    // v6 → v7 up to v12 → v13 only add optional data: the version number is all that changes.
+    if found <= 12 {
+        raw["schema_version"] = Value::from(13);
     }
     Ok(raw)
 }
@@ -872,6 +876,47 @@ mod tests {
             panic!("integrity must refuse the requirement record");
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    /// v12 → v13 (ADR-0062): a v12 file loads with no footprint antenna keep-out, a declared one
+    /// round-trips, and one without area fails integrity.
+    #[test]
+    fn v13_antenna_keepout_migrates_and_round_trips() {
+        let mut q = Project::new("v13-board");
+        let mut def = crate::builtin::get("ESP32-C3-MINI-1").unwrap();
+        let plain_def = def.clone();
+        q.library.insert(def.id.clone(), plain_def);
+        let mut v: Value = serde_json::from_str(&to_json(&q)).unwrap();
+        v["schema_version"] = Value::from(12);
+        let p = from_json(&v.to_string()).expect("a v12 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert_eq!(p, q);
+        assert!(!to_json(&p).contains("antenna_keepout"));
+
+        // Synthetic test data, not a datasheet value.
+        def.footprint.antenna_keepout = Some(crate::Rect {
+            min: crate::Point::mm(-1.0, 1.0),
+            max: crate::Point::mm(1.0, 2.0),
+        });
+        q.library.insert(def.id.clone(), def.clone());
+        let json = to_json(&q);
+        assert!(json.contains("\"antenna_keepout\""), "{json}");
+        let back = from_json(&json).expect("a v13 project loads");
+        assert_eq!(back, q);
+        assert_eq!(json, to_json(&back));
+
+        def.footprint.antenna_keepout = Some(crate::Rect {
+            min: crate::Point::mm(1.0, 1.0),
+            max: crate::Point::mm(1.0, 2.0),
+        });
+        q.library.insert(def.id.clone(), def);
+        let problems = crate::integrity::check(&q);
+        assert!(
+            problems
+                .iter()
+                .any(|e| e.contains("antenna keep-out has no area")),
+            "{problems:?}"
+        );
     }
 
     /// v11 → v12 (ADR-0061): a v11 file loads with no impedance tolerance, a declared one
