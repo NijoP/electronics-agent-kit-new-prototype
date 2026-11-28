@@ -221,6 +221,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "Fail-closed engineering gates on the current revision: shorts, required pads connected, net connectivity, clearances, annular ring, outline, stackup, copper continuity, fabricator capability, electrical constraints, return path. Each gate is PASS, FAIL, UNKNOWN or NOT_RUN with evidence; only PASS passes and unknown is never a pass. Stored as evidence. Not a manufacturing-ready claim.",
         props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile; none leaves the capability gate UNKNOWN"}}), &["fab_profile"]),
     ));
+    v.push(spec(
+        "compile_design_profile",
+        Validation,
+        "Compile the design profile of the current revision from CONFIRMED and firm DERIVED requirement values only (NEEDS_CONFIRMATION, conflicting and not-firm values are listed as excluded with the reason), with the recorded archetypes and overlays, the composed rules, operation readiness and READY / REVIEW_REQUIRED / BLOCKED. Stored as evidence. Never edits the design.",
+        empty(),
+    ));
     let num = |d: &str| json!({"type": "number", "description": d});
     v.push(spec(
         "calc_copper_trace_width",
@@ -785,6 +791,7 @@ fn dispatch(
     match spec.category {
         Category::Design => design(engine, ctx, spec, args),
         Category::Validation if spec.name == "run_gates" => run_gates(engine, args),
+        Category::Validation if spec.name == "compile_design_profile" => compile_profile(engine),
         Category::Validation => {
             let check = args.get("check").and_then(Value::as_str).unwrap_or("");
             run_checks(engine, check)
@@ -841,6 +848,9 @@ fn propose_mode(
             let mut r = match spec.category {
                 Category::Read => read(&view, &spec.name, args),
                 Category::Validation if spec.name == "run_gates" => run_gates(&mut view, args),
+                Category::Validation if spec.name == "compile_design_profile" => {
+                    compile_profile(&mut view)
+                }
                 Category::Validation => {
                     let check = args.get("check").and_then(Value::as_str).unwrap_or("");
                     run_checks(&mut view, check)
@@ -1043,6 +1053,27 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         None => None,
     };
     let mut v = serde_json::to_value(&r).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+    v["evidence_path"] = json!(path);
+    Ok(v)
+}
+
+/// `compile_design_profile` (ADR-0063): compile the design profile of the current revision and
+/// store it as evidence.
+fn compile_profile(engine: &mut Engine) -> Result<Value, Fail> {
+    let prof = eak_validation::profile::compile(engine.project());
+    let json = serde_json::to_string_pretty(&prof)
+        .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+    let path = match engine.dir() {
+        Some(_) => Some(engine.save_evidence("PROFILE", &json).ok_or_else(|| {
+            fail(
+                ErrorCode::Storage,
+                "the profile was compiled but could not be saved as evidence",
+            )
+        })?),
+        None => None,
+    };
+    let mut v =
+        serde_json::to_value(&prof).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["evidence_path"] = json!(path);
     Ok(v)
 }
