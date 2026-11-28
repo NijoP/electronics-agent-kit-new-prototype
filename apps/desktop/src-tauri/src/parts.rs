@@ -687,6 +687,27 @@ pub fn component_save(def: eak_core::ComponentDef) -> Result<ComponentSaved, Str
     component_save_in(crate::libstore::store(), def)
 }
 
+/// Run one `library_*` read tool of the harness on the open project: M5.1 candidate search, M5.6
+/// comparison, M5.7 equivalence or the M5.9 sourcing report. It is the code the agents call
+/// (`eak_harness::library::read`), so the app and the agents see the same result, with the same
+/// UNKNOWN states and source statuses (LCSC: not connected). It never changes the project.
+pub fn library_query(
+    s: &Session,
+    tool: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if !eak_harness::library::tool_specs()
+        .iter()
+        .any(|(name, _, _)| *name == tool)
+    {
+        return Err(format!("{tool} is not a library tool"));
+    }
+    if !args.is_object() {
+        return Err(format!("{tool}: the arguments must be a JSON object"));
+    }
+    s.with_engine(|e| eak_harness::library::read(e, tool, &args))?
+}
+
 /// Tauri command wrappers: argument decoding only, no logic. Network and file work runs on the
 /// blocking pool (`crate::cmd::blocking`): supplier search is P4 (bounded background), the
 /// import is an edit (P1, never queued), fab previews/preparation are P3 (bounded).
@@ -785,6 +806,18 @@ pub mod cmd {
         id: String,
     ) -> Result<eak_validation::footprint::FootprintReport, String> {
         blocking(app, Priority::P2, move |s| super::footprint_verify(s, &id)).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn library_query(
+        app: AppHandle,
+        tool: String,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        blocking(app, Priority::P3, move |s| {
+            super::library_query(s, &tool, args)
+        })
+        .await
     }
 
     #[tauri::command(rename_all = "snake_case")]
