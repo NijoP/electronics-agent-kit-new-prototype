@@ -60,6 +60,34 @@ exists), **UNKNOWN** (evidence may exist but was not read), **n/a** (the kind do
 | Install, update, release, checksums | M10.5, M10.6 (IN PROGRESS) | partial | partial (`release.yml`, v0.2.0-rc.1, unsigned) | no | n/a | n/a | n/a |
 | Prototype fabrication and bench test | M9.6-M9.8 (BLOCKED) | n/a | n/a | n/a | n/a | BLOCKED | **BLOCKED: awaiting captain authorization** |
 
+## Open work not yet on `main` (snapshot 2026-11-28T18:55Z)
+
+These PRs give no evidence in the tables above until they merge and a main `ci` run that contains
+them is read. Their PR CI results were not read for this file, except where a row in
+`ROADMAP_EXECUTION.md` records them.
+
+| Rows affected | Open PRs |
+|---|---|
+| Domain overlays, rule registry, DESK knowledge, design profile | [#164](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/164) M4.4, [#166](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/166) M4.5, [#179](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/179) M4.6 (stacked on #164) |
+| Schematic pin-level verification, ERC gate | [#176](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/176) M6.3, [#177](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/177) M6.5 |
+| Electrical rule coverage, spacing tables | [#180](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/180) M8.1 (stacked on #164), [#181](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/181) M8.2 |
+| Thermal, mechanical, DFM profile | [#182](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/182) M8.4, [#183](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/183) M8.6, [#184](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/184) M8.7 |
+| Unified Checks workspace, independent proposal verification | [#185](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/185), [#186](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/186) M8.8, [#187](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/187) M8.9 |
+| Multilayer routing, planes | [#150](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/150), [#151](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/151), [#153](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/153), [#154](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/154), [#162](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/162) M7.6 (one stack) |
+| Pair-aware routing, impedance | [#163](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/163) M7.7, [#171](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/171) M7.9 |
+| RF keep-out, antenna, return path | [#170](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/170), [#172](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/172) M7.8 |
+| Placement and stitching checks | [#173](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/173) placement DRC, [#174](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/174) M7.10 |
+| Acceptance suite, route benchmark (Journey D) | [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175) M7.11, M7.12 |
+| Library candidates | [#165](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/165) M5.1, M5.6, M5.7 |
+| Install, update, release | [#167](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167) M10.5 |
+
+**ADR number collisions between two lanes.** The router stack (#170 to #177, on top of the M7.6
+stack) and the engineering-rules PRs (#164, #166, #179 to #181) claim the same ADR numbers (as the PR titles give them):
+0061 (#171 and #164), 0062 (#172 and #166), 0063 (#173 and #179), 0064 (#174 and #180) and 0065
+(#177 and #181). One lane must renumber as they land. Schema versions v12 to v15 run in sequence
+inside the router stack (#171 to #174). Whether the other lane also changes the schema is UNKNOWN
+(not read).
+
 ## Acceptance journeys (brief §14)
 
 No journey has run end to end. A journey passes only when every step runs in one recorded session,
