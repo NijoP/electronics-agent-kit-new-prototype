@@ -267,6 +267,12 @@ pub fn net_class() -> Value {
                     "single-ended target impedance in ohm (omit = none declared)",
                 )),
             ),
+            (
+                "z0_tolerance_pct",
+                nullable(number(
+                    "allowed deviation from target_z0_ohm in percent (omit = undeclared: DRC-034 UNKNOWN)",
+                )),
+            ),
         ],
         &[
             "name",

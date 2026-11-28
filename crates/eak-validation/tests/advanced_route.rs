@@ -79,6 +79,7 @@ fn board(stackup: Stackup) -> Project {
         via_diameter: 600_000,
         nets: vec![P.into(), N.into()],
         target_z0_ohm: None,
+        z0_tolerance_pct: None,
     });
     p.constraints.diff_pairs.push(DiffPairRule {
         positive: P.into(),
@@ -264,6 +265,7 @@ fn a_priority_net_shoves_a_lower_priority_track_aside_and_stays_drc_clean() {
         via_diameter: 800_000,
         nets: vec!["VCC".into()],
         target_z0_ohm: None,
+        z0_tolerance_pct: None,
     });
     let (a, b) = (Point::mm(2.0, 9.6), Point::mm(48.0, 9.6));
     track(&mut p, "sig_top", CopperLayer::Top, a, b);
@@ -350,6 +352,7 @@ fn neck_with_two_clearances() -> Project {
         via_diameter: 600_000,
         nets: vec!["WIDE".into()],
         target_z0_ohm: None,
+        z0_tolerance_pct: None,
     });
     let (a, b) = (Point::mm(2.0, 9.625), Point::mm(48.0, 9.625));
     for (id, layer) in [

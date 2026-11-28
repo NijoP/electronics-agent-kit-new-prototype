@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 pub type Id = String;
 
@@ -1078,6 +1078,10 @@ pub struct NetClass {
     /// impedance requirement declared, so impedance checks are UNKNOWN, never a pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_z0_ohm: Option<f64>,
+    /// Tolerance (percent of `target_z0_ohm`) a track's estimated single-ended impedance may
+    /// deviate (schema v12, ADR-0061); `None` = undeclared, so DRC-034 is UNKNOWN, never a pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z0_tolerance_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1164,7 +1168,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 25),
-    ("DRC", 33),
+    ("DRC", 34),
     ("DFM", 10),
     ("MECH", 4),
     ("SRC", 12),
@@ -1355,6 +1359,7 @@ impl Default for Constraints {
                 via_diameter: 600_000,
                 nets: vec![],
                 target_z0_ohm: None,
+                z0_tolerance_pct: None,
             },
             net_classes: vec![],
             net_currents_a: BTreeMap::new(),

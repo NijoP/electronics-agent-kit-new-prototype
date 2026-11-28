@@ -562,6 +562,7 @@ mod tests {
             name: "rf".into(),
             nets: vec!["RF_OUT".into()],
             target_z0_ohm: Some(50.0),
+            z0_tolerance_pct: None,
             ..p.constraints.default_class.clone()
         };
         p.constraints.net_classes.push(class.clone());
