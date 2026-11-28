@@ -15,6 +15,9 @@
 //! * `selection` – role-driven candidate search against typed criteria, candidate comparison,
 //!   and alternative / equivalence checks; an unstated or unreviewed value is unknown, never a
 //!   pass (M5.1, M5.6, M5.7).
+//! * `procurement` – sourcing report per BOM line: offer freshness, inventory state, second
+//!   source and a procurement status that is never "available" without a fresh covering offer
+//!   (M5.9).
 //! * `mpn`     – MPN discovery (exact, prefix and partial MPN matches across ready sources) and
 //!   manufacturer identification from a sourced alias table, with an explicit unknown result.
 //! * `kicad`   – KiCad `.kicad_sym` / `.kicad_mod` export, the inverse of the clean-room reader
@@ -33,6 +36,7 @@ pub mod kicad;
 pub mod kicad_lib;
 pub mod mpn;
 pub mod part;
+pub mod procurement;
 pub mod selection;
 pub mod source;
 pub mod sources;
