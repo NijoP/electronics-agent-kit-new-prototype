@@ -46,6 +46,12 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "get_bom_approvals",
+            "Every BOM line (component definition at one value, as the manufacturing BOM groups them) with its decision state (schema v14): unapproved, approved, rejected, stale (a person decided on the line as it was; `changed` names what differs now: designators, manufacturer, mpn, supplier_parts, footprint or datasheet; a stale line is not approved) or orphaned (a decision for a line no longer in the schematic). Each line carries its current snapshot and the recorded decision with approver, note, time and revision. `all_approved` is true only when the schematic has lines and every one is approved now; `orphaned` counts decisions left for lines no longer in the schematic. An approval is a person's decision on the part choice, never verification or an availability claim. Only a person records one, in EAK (RecordBomApproval, RevokeBomApproval); an agent's call is refused.",
+            obj(&[], &[]),
+            true,
+        ),
+        tool(
             "classify_domain",
             "Classify the current design against the 100 DESK domain classes (deterministic, no model). Returns ranked classes with reasons, DESK maturity labels and ceilings, overlays, missing information and the list of checks not implemented. A classification is a hypothesis, never a certification.",
             obj(&[], &[]),
@@ -234,6 +240,21 @@ fn requirements(p: &Project) -> Value {
     })
 }
 
+/// The BOM decision state of every line (`eak_core::bom_approval::report`, ADR-0063).
+fn bom_approvals(p: &Project) -> Value {
+    let lines = eak_core::bom_approval::report(p);
+    let current: Vec<_> = lines.iter().filter(|l| l.line.is_some()).collect();
+    let all_approved = !current.is_empty() && current.iter().all(|l| l.state.is_approved());
+    let orphaned = lines.len() - current.len();
+    json!({
+        "revision": p.revision,
+        "lines": lines,
+        "all_approved": all_approved,
+        "orphaned": orphaned,
+        "note": "an approval is a person's decision on the part choice for the line as snapshotted; it is not verification and says nothing about stock or price",
+    })
+}
+
 fn summary(p: &Project) -> Value {
     json!({
         "project_id": p.id,
@@ -318,6 +339,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
     let r = match name {
         "get_design_summary" => Ok(summary(p)),
         "get_requirements" => Ok(requirements(p)),
+        "get_bom_approvals" => Ok(bom_approvals(p)),
         "classify_domain" => {
             serde_json::to_value(crate::domain::classify_project(p)).map_err(|e| e.to_string())
         }

@@ -159,6 +159,31 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Remove a rail or interface and its recorded fields. Refused while a rail is generated from it or a DERIVED value names one of its fields.",
             obj(&[("item_id", string("requirement item id"))], &["item_id"]),
         ),
+        RecordBomApproval { .. } => (
+            D::Project,
+            "Record a person's decision on one BOM line (the schematic symbols of component_id at value): approved or rejected. EAK snapshots the line (designators, manufacturer, MPN, supplier part numbers, footprint, datasheet) with the time and revision; when the line changes later, the decision is stale and the line is not approved. Approving needs the manufacturer and MPN on the definition. An approval is a decision about the part choice, not verification and not an availability claim. Only a person: an agent's call is refused, also inside a proposal; report the line state (get_bom_approvals) and the person records the decision in EAK.",
+            obj(
+                &[
+                    ("component_id", string("component definition id of the BOM line")),
+                    ("value", string("symbol value of the BOM line")),
+                    ("decision", enumeration(&["approved", "rejected"], "the decision")),
+                    ("approver", string("the person who decided")),
+                    ("note", nullable(string("why"))),
+                ],
+                &["component_id", "value", "decision", "approver"],
+            ),
+        ),
+        RevokeBomApproval { .. } => (
+            D::Project,
+            "Remove the decision recorded for one BOM line: the line is unapproved again. Only a person.",
+            obj(
+                &[
+                    ("component_id", string("component definition id of the BOM line")),
+                    ("value", string("symbol value of the BOM line")),
+                ],
+                &["component_id", "value"],
+            ),
+        ),
         ImportLibraryComponent { .. } => (
             D::Library,
             "Copy a built-in library component into the project library.",
@@ -983,6 +1008,17 @@ pub fn command_samples() -> Vec<Command> {
         DeleteRequirementItem {
             item_id: "rail_3v3".into(),
         },
+        RecordBomApproval {
+            component_id: "c".into(),
+            value: "10k".into(),
+            decision: eak_core::bom_approval::BomDecision::Approved,
+            approver: "A. Engineer".into(),
+            note: Some("second source checked".into()),
+        },
+        RevokeBomApproval {
+            component_id: "c".into(),
+            value: "10k".into(),
+        },
         ImportLibraryComponent {
             component_id: "c".into(),
         },
@@ -1516,14 +1552,15 @@ mod tests {
         let tools = command_tools();
         let names: BTreeSet<_> = tools.iter().map(|t| t.spec.name.clone()).collect();
         assert_eq!(names.len(), tools.len(), "duplicate command sample");
-        // 97 commands (incl. Batch, SetLayerCount, StitchZones, DeleteNoConnect, the 14 schema-v3
+        // 101 commands (incl. Batch, SetLayerCount, StitchZones, DeleteNoConnect, the 14 schema-v3
         // schematic commands of ADR-0040, the 16 PCB commands of ADR-0042 (15 schema-v4 edits plus
         // SyncSchematicToPcbSelected), the 3 sheet commands of ADR-0043, the 2 schema-v5 commands of
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 99);
+        // ClassifyDomain of ADR-0060, and RecordBomApproval and RevokeBomApproval of ADR-0063);
+        // keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 101);
         for t in &tools {
             assert!(t
                 .spec

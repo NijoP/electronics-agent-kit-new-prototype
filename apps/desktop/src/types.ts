@@ -217,6 +217,30 @@ export type SyncChange =
   | { kind: "add_footprint" | "remove_footprint" | "refdes" | "part"; symbol_id: Id }
   | { kind: "pad_net"; symbol_id: Id; pad: string };
 
+export type BomDecision = "approved" | "rejected";
+
+/** What a BOM line was when a person decided on it (IR v14, ADR-0063). */
+export interface BomLineSnapshot {
+  designators: string[];
+  manufacturer?: string;
+  mpn?: string;
+  supplier_parts?: Record<string, string>;
+  footprint: string;
+  datasheet?: string;
+}
+
+/** One recorded BOM decision; its state (approved, stale, ...) is derived, never stored. */
+export interface BomApproval {
+  component_id: string;
+  value: string;
+  decision: BomDecision;
+  approver: string;
+  note?: string;
+  at_unix_ms: number;
+  revision: number;
+  line: BomLineSnapshot;
+}
+
 /** Canonical EAK-IR project (fields the shell renders). */
 export interface Project {
   /** Design rules and net declarations; absent only in fixtures that predate them. */
@@ -225,6 +249,8 @@ export interface Project {
   id: Id;
   name: string;
   revision: number;
+  /** A person's decision per BOM line with the snapshot it covers (IR v14, ADR-0063); absent when none. */
+  bom_approvals?: BomApproval[];
   /** The design brief: one line per requirement (`AddRequirement`); absent in fixtures that predate it. */
   requirements?: { id: Id; text: string }[];
   schematic: {
@@ -423,6 +449,9 @@ export type Command =
   | { type: "ClearRequirementField"; path: string }
   | { type: "ResolveRequirementConflict"; path: string; keep: number; owner: string; note: string | null }
   | { type: "ClassifyDomain" }
+  // BOM approvals (schema v14, ADR-0063): a person's decision per BOM line; refused from an agent.
+  | { type: "RecordBomApproval"; component_id: string; value: string; decision: BomDecision; approver: string; note: string | null }
+  | { type: "RevokeBomApproval"; component_id: string; value: string }
   | { type: "UpsertRequirementItem"; item_id: string | null; kind: ReqItemKind; name: string; parent: string | null }
   | { type: "Batch"; commands: Command[]; label?: string | null };
 
