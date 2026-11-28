@@ -1,10 +1,98 @@
 # Installing EAK
 
-**Status: code-reviewed only.** The installers below were written and statically checked (`bash -n`); they have
-never been run on real hardware, and no build has been performed under them. Treat the first run as a test and
-report what breaks. Per-platform state: [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md).
+There are two ways to install: the **release installer** (below: downloads a published, checksummed release, no
+build tools) and the **source installer** (further down: builds `main` on your machine).
 
-## What the default command does
+## Release installer
+
+`scripts/install.sh` (Linux and macOS, POSIX `sh`) and `scripts/install.ps1` (Windows, PowerShell 5.1 or 7)
+install the prebuilt `eak` CLI, `eak-mcp` and the desktop app from a
+[GitHub release](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases).
+
+| OS | Install the latest release |
+|---|---|
+| Linux x86_64, macOS (Apple silicon, Intel) | `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.sh \| sh` |
+| Windows 10/11 x64 | `irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.ps1 \| iex` |
+
+**Tested:** the [`install`](../.github/workflows/install.yml) workflow runs both scripts for real against the
+published releases on GitHub-hosted runners (Ubuntu 22.04 and latest, macOS latest on Apple silicon, macOS 15
+Intel, Windows latest with Windows PowerShell 5.1): install a pinned older release, run `eak --help`, update to
+the latest, check the no-op second update, roll back, refuse a file whose SHA-256 does not match, uninstall.
+That is the only testing: no physical machine, no other distribution, no launch of the desktop app.
+
+### Commands
+
+| Linux / macOS | Windows (file) | Windows (`irm \| iex`) | Does |
+|---|---|---|---|
+| `install.sh install` (default) | `install.ps1 install` | (default) | install the latest release, or `--version` |
+| `install.sh update` | `install.ps1 update` | `$env:EAK_COMMAND='update'` | move to the latest (or `--version`); keeps the old version |
+| `install.sh rollback` | `install.ps1 rollback` | `$env:EAK_COMMAND='rollback'` | switch back to the kept version (again: forward) |
+| `install.sh uninstall` | `install.ps1 uninstall` | `$env:EAK_COMMAND='uninstall'` | remove what the installer installed |
+| `install.sh status` | `install.ps1 status` | `$env:EAK_COMMAND='status'` | print `installed:`, `previous:`, components, paths |
+
+Piped, pass arguments after `sh -s --`, e.g. `curl -fsSL .../scripts/install.sh | sh -s -- update`.
+
+| Option (Linux/macOS) | Windows | Environment | Meaning |
+|---|---|---|---|
+| `--version TAG` | `-Version TAG` | `EAK_VERSION` | use release `TAG` (e.g. `v0.2.0-rc.1`) instead of the latest |
+| `--cli-only` | `-CliOnly` | `EAK_CLI_ONLY=1` | only `eak` and `eak-mcp`, no desktop app (an update keeps what the install has) |
+| `--force` | `-Force` | `EAK_FORCE=1` (Windows) | reinstall the active version; on Linux/macOS also replace an `eak` the installer did not create |
+| | | `GITHUB_TOKEN` / `GH_TOKEN` | optional, lifts the GitHub API rate limit for "latest" |
+| | | `EAK_REPO`, `EAK_HOME`, `EAK_BIN_DIR` (Linux/macOS) | other repository; install root; command directory |
+| | | `EAK_ASSET_DIR` | install from release files in a directory (CI) |
+
+### What it does
+1. **Detects the platform** (OS, CPU; Rosetta picks the native arm64 build) and **existing installs**: its own
+   (version from `status`), the older prebuilt layout (replaced), and a source-built install (refuses, because
+   both would own the `eak` command, and prints the uninstall command).
+2. **Checks dependencies**: `curl`, `tar`, `awk`, `sha256sum` or `shasum`; glibc 2.35+ on Linux; `hdiutil`
+   and `ditto` on macOS. Windows: `Get-FileHash`, `Expand-Archive`. A missing one stops with its name.
+3. **Resolves the version**: `--version`, or the newest `v*` release from the GitHub releases API
+   (pre-releases included; `prebuilt-*` snapshots are not picked). If it is already active, it stops: nothing to do.
+4. **Downloads and verifies**: `SHA256SUMS` and every file it needs; each must match its SHA-256 before
+   anything is unpacked. A mismatch, a missing file or a missing checksum line stops with nothing changed.
+5. **Stages** the new version beside the active one and runs the new `eak --help`; a CLI that does not run on
+   this machine stops with nothing changed.
+6. **Switches** and keeps exactly one previous version for `rollback`; if switching fails, the previous version
+   is made active again. Older versions are deleted.
+
+### Where things go
+- **Linux**: `~/.local/share/eak-release/versions/<tag>/` (`bin/eak`, `bin/eak-mcp`, `app/` = the unpacked
+  AppImage) with `current` and `previous` links; commands `~/.local/bin/eak`, `eak-mcp`, `eak-desktop`; menu
+  entry `~/.local/share/applications/eak.desktop`. No root needed; the `.deb` is for a manual `sudo apt install`.
+- **macOS**: the same CLI layout; the app is copied to `/Applications/EAK.app` (or `~/Applications` when
+  `/Applications` is not writable). Unsigned: if macOS blocks it, right-click > Open once.
+- **Windows**: `%LOCALAPPDATA%\EAK-release\versions\<tag>\` (CLI and the verified setup, which rollback runs
+  again); commands `%LOCALAPPDATA%\EAK-release\bin\eak.exe` and `eak-mcp.exe`, added to your user PATH (open a new
+  terminal); the app is installed per user by the release's NSIS setup into `%LOCALAPPDATA%\EAK` (Start menu, Apps).
+  Unsigned: SmartScreen may warn.
+- Your projects, settings and credentials are never touched. Nothing runs `sudo` or needs administrator rights.
+
+### Uninstall
+- Linux/macOS: `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.sh | sh -s -- uninstall`
+- Windows: `$env:EAK_COMMAND='uninstall'; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.ps1 | iex`
+  (the app alone can also be removed in Settings > Apps > EAK).
+- It removes only what it created (commands are checked to point into its own folder), plus the EAK app.
+
+### Errors
+Every failure prints `eak-install: ERROR: <what>` and the next step, and says "Nothing was changed" when that
+is true. Common ones: `release X was not found` (check the tag), `SHA-256 mismatch` (corrupt or tampered
+download: try again; never bypass), `glibc ... is older than 2.35`, `a source-built EAK is already installed`,
+`~/.local/bin/eak exists and was not installed by this installer` (`--force` replaces it),
+`another EAK install is running` (stale lock: remove the folder named in the message).
+
+### Releases and reproducible packaging
+Releases come only from the [`release`](../.github/workflows/release.yml) workflow: it builds every package and the
+CLI archives from one commit whose `ci` run is green, with locked dependencies (`npm ci`, `cargo --locked`),
+records the commit, the green CI run and the toolchain versions in `provenance.json`, and publishes
+`SHA256SUMS` for every file. The packages are not bit-for-bit reproducible (no such check exists); the
+provenance file says exactly what built them.
+
+## Source installer: what the default command does
+
+**Status: code-reviewed only.** The source installers below were written and statically checked (`bash -n`);
+they have never been run on real hardware. Treat the first run as a test and report what breaks.
+Per-platform state: [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md).
 
 The default install **builds the current source on your own computer**. It never installs an old prebuilt
 package in place of `main`.
@@ -91,21 +179,15 @@ projects, datasheets, credentials, settings, `~/.cargo`, `~/.rustup` or any Node
 - Linux/macOS: `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash -s -- --uninstall`
 - Windows: `$env:EAK_UNINSTALL=1; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex`
 - Add `--clean-cache` / `$env:EAK_CLEAN_CACHE=1` to also delete the build cache (alone, it deletes only the cache).
-- A prebuilt install is removed separately (below).
+- A release-installer install is removed separately ([Uninstall](#uninstall) above).
 
-## Prebuilt release (the default fast path when one exists)
-Plain `install.sh` / `install.ps1` use a verified prebuilt when the repository has a `prebuilt-*` pre-release,
-and otherwise say so and build the source. Those releases are made only by the `release` workflow, from a commit
-whose `ci` run is green: unsigned Tauri bundles (Linux `.deb`/AppImage, Windows NSIS setup, macOS arm64 and x64
-`.dmg`), the `eak` CLI + `eak-mcp` archives, `SHA256SUMS`, and `provenance.json` (commit SHA, the green CI run,
-toolchain versions, checksums). The installer verifies SHA-256 against `SHA256SUMS` before installing. Older
-releases such as v0.1.4 are never picked. Version-tag releases (v0.1.5-rc.1 and later, published when a
-`vX.Y.Z[-suffix]` tag matching the app version is pushed) are not picked automatically either: install one with
-`EAK_VERSION=<tag>` or with the per-OS commands in the [README](../README.md#install).
+## Root install.sh / install.ps1 and the prebuilt path
+The root `install.sh` / `install.ps1` pick a mode: when the repository has a `prebuilt-*` pre-release they run the
+[release installer](#release-installer) (`scripts/install.sh` / `scripts/install.ps1`, which installs the newest
+`v*` release), otherwise they build the source.
 - Force the source build: Linux/macOS `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash -s -- --source`;
   Windows `$env:EAK_INSTALL_MODE='source'; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex`
-- Force prebuilt only (fails if none is published): `--prebuilt` / `$env:EAK_INSTALL_MODE='prebuilt'`.
-- Prebuilt options and uninstall: `EAK_VERSION=prebuilt-<date>-<sha>`, `EAK_FORMAT=deb`, `EAK_NO_LAUNCH`, `EAK_UNINSTALL=1`.
+- Force the release installer: `--prebuilt` / `$env:EAK_INSTALL_MODE='prebuilt'`, or run `scripts/install.sh` directly.
   Packages are unsigned (Windows SmartScreen / macOS Gatekeeper warnings apply).
 
 ## Developers

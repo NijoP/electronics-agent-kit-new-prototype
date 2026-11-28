@@ -134,6 +134,8 @@ import; nothing has been tested on real hardware.
 
 ## Install
 
+**Release installer** (prebuilt CLI + desktop app; install, update, rollback, uninstall; SHA-256 checked; run on Linux, macOS and Windows runners by the [`install`](.github/workflows/install.yml) workflow): `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.ps1 | iex`. See [docs/INSTALL.md](docs/INSTALL.md#release-installer).
+
 ### Supported platforms
 
 | Platform | Package | CLI archive |

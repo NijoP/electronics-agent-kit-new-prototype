@@ -1,0 +1,154 @@
+name: install
+# Runs scripts/install.sh and scripts/install.ps1 for real against published GitHub releases on Linux,
+# macOS (arm64 and Intel) and Windows: install a pinned older release, run the CLI, update to the latest,
+# roll back, refuse a tampered checksum, uninstall. Nothing is mocked; the release files are downloaded.
+on:
+  pull_request:
+    paths: ['scripts/install.sh', 'scripts/install.ps1', 'scripts/install.cmd', '.github/workflows/install.yml']
+  push:
+    branches: [main]
+    paths: ['scripts/install.sh', 'scripts/install.ps1', 'scripts/install.cmd', '.github/workflows/install.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # An older release that has every asset; "update" then moves to the newest v* release.
+  OLD: v0.1.5-rc.2
+  GITHUB_TOKEN: ${{ github.token }}
+jobs:
+  unix:
+    name: install.sh (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (POSIX sh)
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install.sh
+      - name: install, update, rollback, tampered checksum, uninstall
+        shell: bash
+        run: |
+          set -euo pipefail
+          I() { echo "::group::install.sh $*"; sh scripts/install.sh "$@"; echo "::endgroup::"; }
+          st() { sh scripts/install.sh status | sed -n "s/^$1: //p"; }
+          eak="$HOME/.local/bin/eak"
+          desktop_version() {
+            if [ "$RUNNER_OS" = macOS ]; then /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$(cat ~/.local/share/eak-release/app-location)/EAK.app/Contents/Info.plist"
+            else test -x "$HOME/.local/bin/eak-desktop" && test -x ~/.local/share/eak-release/current/app/AppRun && grep -q eak-release-install ~/.local/share/applications/eak.desktop && readlink ~/.local/share/eak-release/current; fi
+          }
+
+          I install --version "$OLD"
+          test "$(st installed)" = "$OLD"
+          test "$(st components)" = "cli desktop"
+          "$eak" --help > /dev/null
+          test -x "$HOME/.local/bin/eak-mcp"
+          d_old="$(desktop_version)"; echo "desktop after install: $d_old"
+
+          I update
+          new="$(st installed)"; echo "updated to $new"
+          test "$new" != "$OLD"
+          test "$(st previous)" = "$OLD"
+          "$eak" --help > /dev/null
+          d_new="$(desktop_version)"; echo "desktop after update: $d_new"
+          test "$d_new" != "$d_old"
+          I update | tee out.txt
+          grep -q 'already installed and active' out.txt
+
+          I rollback
+          test "$(st installed)" = "$OLD"
+          test "$(st previous)" = "$new"
+          "$eak" --help > /dev/null
+          test "$(desktop_version)" = "$d_old"
+
+          # A file that does not match SHA256SUMS is refused and nothing changes.
+          case "$RUNNER_OS-$(uname -m)" in Linux-*) cli=eak-cli-linux-x86_64.tar.gz ;; macOS-arm64) cli=eak-cli-macos-aarch64.tar.gz ;; *) cli=eak-cli-macos-x86_64.tar.gz ;; esac
+          mkdir -p "$RUNNER_TEMP/bad"
+          curl -fsSL -o "$RUNNER_TEMP/bad/$cli" "https://github.com/$GITHUB_REPOSITORY/releases/download/$new/$cli"
+          echo "0000000000000000000000000000000000000000000000000000000000000000  $cli" > "$RUNNER_TEMP/bad/SHA256SUMS"
+          if EAK_ASSET_DIR="$RUNNER_TEMP/bad" sh scripts/install.sh install --cli-only --version tampered 2> err.txt; then echo "tampered file was installed" >&2; exit 1; fi
+          cat err.txt
+          grep -q 'SHA-256 mismatch' err.txt
+          test "$(st installed)" = "$OLD"
+
+          # Piped like `curl ... | sh -s -- status`.
+          sh -s -- status < scripts/install.sh | grep -x "installed: $OLD" > /dev/null
+
+          I uninstall
+          test "$(st installed)" = none
+          test ! -e "$eak" && test ! -e "$HOME/.local/bin/eak-mcp" && test ! -e "$HOME/.local/bin/eak-desktop"
+          test ! -e ~/.local/share/eak-release
+          if [ "$RUNNER_OS" = macOS ]; then test ! -e /Applications/EAK.app && test ! -e "$HOME/Applications/EAK.app"; fi
+          I uninstall | grep 'nothing was removed' > /dev/null
+
+  windows:
+    name: install.ps1 (windows-latest, Windows PowerShell 5.1)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: install, update, rollback, tampered checksum, uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function I { Write-Host "::group::install.ps1 $args"; & ./scripts/install.ps1 @args; $rc = $LASTEXITCODE; Write-Host '::endgroup::'; if ($rc -ne 0) { throw "install.ps1 $args failed ($rc)" } }
+          function St($k) { $o = & ./scripts/install.ps1 status 6>&1 | Out-String; if ($o -match "(?m)^${k}: *(.*?)\s*$") { $matches[1] } else { '' } }
+          function DesktopVersion { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'EAK' }).DisplayVersion }
+          function Assert($c, $m) { if (-not $c) { throw "assertion failed: $m" } }
+          $eak = Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak.exe'
+          function Test-Cli { & $eak --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "eak --help exited $LASTEXITCODE" } }
+
+          I install -Version $env:OLD
+          Assert ((St 'installed') -eq $env:OLD) 'installed = OLD'
+          Assert ((St 'components') -eq 'cli desktop') 'components'
+          Test-Cli
+          Assert (Test-Path (Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak-mcp.exe')) 'eak-mcp.exe'
+          Assert (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains (Split-Path $eak)) 'bin on user PATH'
+          $dOld = DesktopVersion; Write-Host "desktop after install: $dOld"; Assert $dOld 'desktop registered'
+
+          I update
+          $new = St 'installed'; Write-Host "updated to $new"
+          Assert ($new -ne $env:OLD) 'update changed the version'
+          Assert ((St 'previous') -eq $env:OLD) 'previous = OLD'
+          Test-Cli
+          $dNew = DesktopVersion; Write-Host "desktop after update: $dNew"
+          Assert ($dNew -ne $dOld) 'desktop updated'
+          $o = & ./scripts/install.ps1 update 6>&1 | Out-String
+          Assert ($o -match 'already installed and active') 'second update is a no-op'
+
+          I rollback
+          Assert ((St 'installed') -eq $env:OLD) 'rolled back'
+          Assert ((St 'previous') -eq $new) 'previous = new'
+          Test-Cli
+          Assert ((DesktopVersion) -eq $dOld) 'desktop rolled back'
+
+          # A file that does not match SHA256SUMS is refused and nothing changes.
+          $bad = Join-Path $env:RUNNER_TEMP 'bad'; New-Item -ItemType Directory -Force $bad | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$new/eak-cli-windows-x86_64.zip" -OutFile "$bad\eak-cli-windows-x86_64.zip"
+          Set-Content "$bad\SHA256SUMS" ('0' * 64 + '  eak-cli-windows-x86_64.zip')
+          $env:EAK_ASSET_DIR = $bad
+          $o = & ./scripts/install.ps1 install -CliOnly -Version tampered 6>&1 | Out-String; $rc = $LASTEXITCODE
+          Remove-Item Env:EAK_ASSET_DIR
+          Write-Host $o
+          Assert ($rc -eq 1) 'tampered install failed'
+          Assert ($o -match 'SHA-256 mismatch') 'mismatch reported'
+          Assert ((St 'installed') -eq $env:OLD) 'state unchanged after tamper'
+
+          # Piped like `irm ... | iex` (no script path, no arguments: environment variables).
+          $o = powershell -NoProfile -Command "`$env:EAK_COMMAND='status'; Get-Content -Raw ./scripts/install.ps1 | iex" | Out-String
+          Write-Host $o
+          Assert ($o -match "installed: $([regex]::Escape($env:OLD))") 'iex status'
+
+          I uninstall
+          Assert ((St 'installed') -eq 'none') 'uninstalled'
+          Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'EAK-release'))) 'files removed'
+          Assert (-not (DesktopVersion)) 'desktop unregistered'
+          Assert (-not (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains (Split-Path $eak))) 'PATH entry removed'
