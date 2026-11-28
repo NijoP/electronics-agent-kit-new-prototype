@@ -59,7 +59,7 @@ import { SyncReportDialog } from "./shell/SyncReportDialog";
 import { buildSyncReport, summarizeSyncReport, type SyncReport } from "./shell/syncReport";
 import { useTasks } from "./shell/tasks";
 import { fileDocId, type FileEntry } from "./shell/files";
-import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
+import { CHECKS_VIEW, listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
 import "./shell/workspaces";
 import { availableDocs, closeDoc, fileDocs, loadDocState, openDoc, partDocId, partDocs, remapFileDocs, saveDocState, viewDoc, viewDocId, visibleDocs, type PartDocKind } from "./shell/documents";
 import { PartEditor } from "./partEditor/PartEditor";
@@ -225,6 +225,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     layerColour: layerView.colourOf,
     layerHidden: layerView.hidden,
     toggleLayer: layerView.toggle,
+    showFinding: (f, check) => navigateFinding(f, check === "ERC" ? "erc" : check === "DFM" ? "dfm" : "drc"),
   });
   // Built-in parts plus parts imported into this project (e.g. from Distributor), so an imported
   // part can be placed from the part picker.
@@ -254,9 +255,12 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const effective = { open: openIds, active: activeId };
   useEffect(() => saveDocState(snapshot.project.id, effective), [snapshot.project.id, openIds.join("|"), activeId]);
   const shown = visibleDocs(effective, docs, split);
-  const activeKind = docs.find((d) => d.id === activeId)?.kind;
+  const activeDoc = docs.find((d) => d.id === activeId);
+  const activeKind = activeDoc?.kind;
   // The workspace whose dock layout is shown (spec UI-01: layout persists per workspace).
-  const ctx: DocContext = docContext(activeKind);
+  // Only the 3D view tab carries the 3D action set; another registered view (Checks) gets the
+  // common actions, so no camera preset acts on a hidden 3D viewer.
+  const ctx: DocContext = activeKind === "view" && activeDoc?.ref !== "viewer3d" ? "file" : docContext(activeKind);
   const layout = docks.get(ctx);
   const sideOpen = layout.left.open;
   const bottomOpen = layout.bottom.open;
@@ -686,7 +690,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const toggleBottomTab = (tab: RailDockTab) => (bottomOpen && bottomTab === tab ? setBottomOpen(false) : setBottomTab(tab));
   // An area picked in the app shell's rail while this workspace was hidden: always shows it.
   const goArea = (area: string) => {
-    if (area === "library" || area === "checks") setBottomTab(area === "checks" ? "findings" : "library");
+    if (area === CHECKS_VIEW && edaViews.some((w) => w.id === CHECKS_VIEW)) showWorkspace(CHECKS_VIEW);
+    else if (area === "library" || area === "checks") setBottomTab(area === "checks" ? "findings" : "library");
     else if (area === "manufacturing") showSide("manufacturing");
     else showWorkspace(area);
   };

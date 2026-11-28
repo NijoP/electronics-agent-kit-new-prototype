@@ -979,3 +979,23 @@ button.danger { color: var(--err); border-color: var(--err); }
 .problem-src { color: var(--fg-faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
 .problem.info .sev { color: var(--info); }
 .problem-detail { flex-basis: 100%; padding: 0 var(--s-1) var(--s-half) var(--s-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+
+/* Unified Checks workspace (M8.8) */
+.checks-ws { padding: var(--s-2); overflow: auto; height: 100%; display: grid; align-content: start; gap: var(--s-1); font-size: var(--fs-sm); }
+.checks-head { display: flex; gap: var(--s-1); align-items: baseline; flex-wrap: wrap; }
+.checks-head h2 { margin: 0; font-size: var(--fs-md); }
+.checks-filters { display: flex; gap: var(--s-half); flex-wrap: wrap; }
+.checks-filters button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.checks-remediation { display: flex; gap: var(--s-1); align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--r-1); padding: var(--s-half) var(--s-1); }
+.checks-remediation p { margin: 0; }
+.checks-resolved { flex-basis: 100%; margin: 0; padding-left: var(--s-2); color: var(--fg-dim); }
+.checks-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-half); }
+.checks-items > li { border-top: 1px solid var(--line); padding-top: var(--s-half); min-width: 0; }
+.checks-items > li[data-new="1"] { border-left: 2px solid var(--accent); padding-left: var(--s-1); }
+.checks-row { display: flex; gap: var(--s-1); align-items: baseline; flex-wrap: wrap; }
+.checks-msg { margin: var(--s-quarter) 0; overflow-wrap: anywhere; }
+.checks-objects { margin: 0; overflow-wrap: anywhere; }
+.checks-ws .badge { border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 var(--s-half); font-size: var(--fs-xs); white-space: nowrap; }
+.checks-ws .badge[data-severity="error"] { color: var(--err); border-color: var(--err); }
+.checks-ws .badge[data-severity="warning"] { color: var(--warn); border-color: var(--warn); }
+.checks-ws .badge[data-severity="none"] { color: var(--warn); border-style: dashed; }

@@ -25,3 +25,14 @@
   record and its own decision.
 - Gates are not in the queue; `run_gates` remains their surface.
 - DFM uses the built-in profile only (ADR-0068).
+
+## Addendum: desktop surface (M8.8 UI)
+- Read-only IPC `checks_workspace(previous_ids?)` returns the workspace and, when ids are given,
+  the remediation. No write path; nothing is stored.
+- `ChecksWorkspace.tsx`, registered as the EDA view `checks` (`workspaces/checks.workspace.tsx`).
+  While it is registered the navigation rail's Checks item opens it in place; without it the item
+  keeps showing the Findings tab. A non-3D view tab gets the common menus, not the 3D set.
+- The baseline is the first load (or the revision the person sets) and lives in the view only;
+  every later revision is read against it.
+- "Show" opens an item the way the Findings panel opens a finding (`WorkspaceContext.showFinding`,
+  a frontend-only registry field).

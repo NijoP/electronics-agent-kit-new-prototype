@@ -23,7 +23,7 @@ import { Icons } from "./shell/icons";
 import { NavRail, type NavItem } from "./shell/NavRail";
 import { Tour } from "./shell/onboarding/Tour";
 import { setTourState, tourState } from "./shell/onboarding/tourState";
-import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
+import { CHECKS_VIEW, listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
 import { TopBar } from "./shell/TopBar";
 import { modalOpen } from "./shell/viewState";
 import "./shell/workspaces";
@@ -146,10 +146,12 @@ export function App() {
     { ...homeArea, current: homeShown },
     eda("schematic", "Schematic", Icons.schematic, "Schematic workspace"),
     eda("pcb", "PCB", Icons.pcb, "PCB workspace"),
-    ...edaViews.map((w) => eda(w.id, w.label, w.icon, `${w.label} workspace`)),
+    ...edaViews.filter((w) => w.id !== CHECKS_VIEW).map((w) => eda(w.id, w.label, w.icon, `${w.label} workspace`)),
     eda("library", "Library", Icons.parts, "Library: parts, symbols and footprints"),
     agentsApp ? { ...agentsApp, title: AGENTS_TITLE, current: active === agentsApp.id } : { id: "agents", label: "Agents", icon: Icons.sparkle, title: MODEL_SETTINGS_TITLE, run: () => setSettings(true) },
-    eda("checks", "Checks", Icons.checks, "Checks: ERC and DRC findings"),
+    edaViews.some((w) => w.id === CHECKS_VIEW)
+      ? eda(CHECKS_VIEW, "Checks", Icons.checks, "Checks workspace: every finding and every rule not evaluated, with the next action")
+      : eda("checks", "Checks", Icons.checks, "Checks: ERC and DRC findings"),
     eda("manufacturing", "Manufacturing", Icons.manufacturing, "Manufacturing"),
     ...appAreas.filter((a) => a.id !== AGENTS_AREA).map((a) => ({ ...a, current: active === a.id })),
   ];

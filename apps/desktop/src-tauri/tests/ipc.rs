@@ -1161,3 +1161,50 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// M8.8 (ADR-0069): the Checks workspace reads one queue of findings and unevaluated rules; a
+/// rule without its input is an item to act on (PROVIDE_INPUT), never a pass, and declaring the
+/// input through `execute_command` shows on the next read as a resolved item.
+#[test]
+fn checks_workspace_queues_missing_inputs_and_reports_remediation() {
+    use eak_validation::workspace::Action;
+    let s = session();
+    assert!(checks_workspace(&s, None).is_err(), "no project open");
+    let d = tmpdir("checks-workspace");
+    create_project(&s, &path(&d), "Checks workspace").unwrap();
+    let first = checks_workspace(&s, None).unwrap();
+    assert!(first.remediation.is_none(), "nothing to compare with");
+    assert_eq!(first.workspace.revision, 0);
+    let mech1 = first
+        .workspace
+        .items
+        .iter()
+        .find(|i| i.id == "MECH-001-state")
+        .expect("MECH-001 has no height limit to check against");
+    assert_eq!(mech1.action, Action::ProvideInput);
+    let ids: Vec<String> = first.workspace.items.iter().map(|i| i.id.clone()).collect();
+    let r = execute_command(
+        &s,
+        0,
+        C::SetDesignRules {
+            min_track_width: None,
+            min_clearance: None,
+            min_drill: None,
+            min_annular_ring: None,
+            board_edge_clearance: None,
+            default_track_width: None,
+            default_clearance: None,
+            temp_rise_c: None,
+            max_component_height: Some(10_000_000),
+            clear_max_component_height: false,
+        },
+    )
+    .unwrap();
+    assert!(r.accepted, "{:?}", r.error);
+    let next = checks_workspace(&s, Some(ids)).unwrap();
+    assert_eq!(next.workspace.revision, 1);
+    let rem = next.remediation.expect("earlier ids were given");
+    assert!(rem.resolved.contains(&"MECH-001-state".to_string()), "{rem:?}");
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
