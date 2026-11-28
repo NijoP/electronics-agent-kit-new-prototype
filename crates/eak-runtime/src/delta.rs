@@ -33,6 +33,8 @@ const SECTIONS: &[&[&str]] = &[
     &["requirements"],
     // Schema v9 (ADR-0057): the structured requirement record; one undo step per change.
     &["requirement_set"],
+    // Schema v14 (ADR-0063): the BOM decisions; one undo step per change.
+    &["bom_approvals"],
     &["pcb", "board"],
     // Schema v5 (ADR-0044): the route tool's saved options; one undo step per change.
     &["pcb", "routing"],

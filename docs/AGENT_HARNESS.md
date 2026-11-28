@@ -89,7 +89,7 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_passive_derivation`: E-series resistor with worst case, missing inputs blocked), `power_analysis` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_passive_derivation`: E-series resistor with worst case, missing inputs blocked), `power_analysis`, `get_bom_approvals` (decision state per BOM line, ADR-0063) |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes) |
@@ -101,6 +101,16 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 | `proposal` | `<project>/proposals/` only; never applies | `proposal_begin`, `proposal_status`, `proposal_list`, `proposal_submit`, `proposal_discard` (ADR-0051, see "Propose mode") |
 | `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_history` (ADR-0053, see "WEFT orchestration") |
 | `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `guide`, `design_spec_schema` |
+
+## BOM approvals (schema v14, ADR-0063)
+
+`eak bom approvals --json` (tool `get_bom_approvals`) lists every BOM line (a component definition
+at one value) with its decision state: `unapproved`, `approved`, `rejected`, `stale` (a person decided
+on the line as it was; `changed` names what differs now) or `orphaned` (the line is gone). Only
+`approved` counts, and `all_approved` is true only when every current line is approved now.
+`RecordBomApproval` and `RevokeBomApproval` are a person's: the engine refuses them from an agent,
+also in a batch or a proposal. Report the state and ask the person to decide in EAK. An approval is
+about the part choice: it is not verification and says nothing about stock or price.
 
 ## Requirements (schema v9, ADR-0057; conflicts and domain classification v11, ADR-0060)
 

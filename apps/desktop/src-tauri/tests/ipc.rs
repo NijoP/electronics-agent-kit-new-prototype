@@ -1161,3 +1161,51 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Schema v14 (ADR-0063): a person records a BOM decision through the app's command path, and it
+/// survives closing and reopening the project.
+#[test]
+fn a_bom_decision_goes_through_the_engine_and_survives_reopen() {
+    use eak_core::bom_approval::{self as bom, ApprovalState, BomDecision};
+    let d = tmpdir("bom-approval");
+    let s = session();
+    create_project(&s, &path(&d), "BOM approval").unwrap();
+    let placed = execute_command(
+        &s,
+        0,
+        C::PlaceSymbol {
+            sheet_id: None,
+            component_id: "AMS1117-3.3_SOT-223".into(),
+            position: Point::mm(10.0, 10.0),
+            rotation: Rotation::R0,
+            refdes: None,
+            value: None,
+        },
+    )
+    .unwrap();
+    assert!(placed.accepted, "{:?}", placed.error);
+    let p = current_project(&s).unwrap().project;
+    let value = p.schematic.symbols.values().next().unwrap().value.clone();
+    let r = execute_command(
+        &s,
+        1,
+        C::RecordBomApproval {
+            component_id: "AMS1117-3.3_SOT-223".into(),
+            value: value.clone(),
+            decision: BomDecision::Approved,
+            approver: "A. Engineer".into(),
+            note: None,
+        },
+    )
+    .unwrap();
+    assert!(r.accepted, "{:?}", r.error);
+    close_project(&s).unwrap();
+    let snap = open_project(&s, &path(&d), false).unwrap();
+    assert_eq!(snap.project.bom_approvals.len(), 1);
+    assert_eq!(
+        bom::state(&snap.project, "AMS1117-3.3_SOT-223", &value),
+        ApprovalState::Approved
+    );
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
