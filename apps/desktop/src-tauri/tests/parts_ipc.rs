@@ -334,3 +334,32 @@ fn search_sends_no_request_to_a_reserved_invalid_host() {
     assert!(!reserved_host(HOST));
     assert!(require_configured(HOST).is_ok());
 }
+
+/// M5.9 in the app: the sourcing report is the harness's own (`library_sourcing_report`), run on
+/// the open revision. No supplier is contacted, so no line can claim availability; anything other
+/// than a library tool, or arguments that are not an object, are refused.
+#[test]
+fn library_query_runs_the_harness_sourcing_report_on_the_open_revision() {
+    use eak_desktop::parts::library_query;
+    use serde_json::json;
+    let (s, d) = routed_project("library-query");
+    let args = json!({"boards": 2, "offer_max_age_s": 86_400});
+    let r = library_query(&s, "library_sourcing_report", args).unwrap();
+    let report = &r["result"];
+    assert_eq!(
+        report["revision"],
+        current_project(&s).unwrap().project.revision
+    );
+    let lines = report["lines"].as_array().expect("lines");
+    assert!(!lines.is_empty(), "the fixture has a BOM");
+    for l in lines {
+        assert_ne!(
+            l["procurement"], "ready",
+            "no fresh offers, so nothing is ready: {l}"
+        );
+    }
+    assert!(r["sources"].as_array().is_some_and(|v| !v.is_empty()));
+    assert!(library_query(&s, "run_check", json!({})).is_err());
+    assert!(library_query(&s, "library_sourcing_report", json!([1])).is_err());
+    let _ = std::fs::remove_dir_all(&d);
+}
