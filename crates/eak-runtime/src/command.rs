@@ -662,6 +662,14 @@ pub enum Command {
             deserialize_with = "present"
         )]
         plane_min_neck_width: Option<Option<Nm>>,
+        /// Largest decoupling-capacitor distance (ADR-0063): omitted = keep, `null` = clear, a
+        /// number = set.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        decap_max_distance: Option<Option<Nm>>,
     },
     SetManufacturing {
         config: ManufacturingConfig,
@@ -3796,6 +3804,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             enclosure,
             return_via_max_distance,
             plane_min_neck_width,
+            decap_max_distance,
         } => {
             let c = &mut p.constraints;
             c.ambient_temp_c = *ambient_temp_c;
@@ -3809,6 +3818,9 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             if let Some(w) = plane_min_neck_width {
                 c.plane_min_neck_width = *w;
+            }
+            if let Some(d) = decap_max_distance {
+                c.decap_max_distance = *d;
             }
         }
         SetManufacturing { config } => {

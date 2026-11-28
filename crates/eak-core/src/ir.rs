@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 pub type Id = String;
 
@@ -1150,6 +1150,10 @@ pub struct Constraints {
     /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
+    /// Largest centre-to-pad distance from a decoupling capacitor to the IC supply pad it serves
+    /// (schema v14, ADR-0063; DRC-036). `None` = undeclared: DRC-036 is UNKNOWN, never PASS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decap_max_distance: Option<Nm>,
 }
 
 /// Report severity a rule override may set (EasyEDA's ladder maps onto it: Fatal and Error
@@ -1168,7 +1172,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 25),
-    ("DRC", 34),
+    ("DRC", 36),
     ("DFM", 10),
     ("MECH", 4),
     ("SRC", 12),
@@ -1379,6 +1383,7 @@ impl Default for Constraints {
             enclosure: None,
             return_via_max_distance: None,
             plane_min_neck_width: None,
+            decap_max_distance: None,
         }
     }
 }

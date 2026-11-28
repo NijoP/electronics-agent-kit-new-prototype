@@ -53,6 +53,9 @@
 //!   datasheet) is new and absent means the footprint carries none: DRC-033 then needs a declared
 //!   keep-out region, exactly the v12 meaning. Only the version number changes; a v13 file is refused
 //!   by v12 builds, which would silently drop the keep-out.
+//! * v13 → v14 (ADR-0063): `constraints.decap_max_distance` (largest decoupling-capacitor distance) is
+//!   new and absent means undeclared: DRC-036 is UNKNOWN, never PASS. Only the version number
+//!   changes; a v14 file is refused by v13 builds, which would silently drop the declared limit.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -85,9 +88,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v12 → v13 only add optional data: the version number is all that changes.
-    if found <= 12 {
-        raw["schema_version"] = Value::from(13);
+    // v6 → v7 up to v13 → v14 only add optional data: the version number is all that changes.
+    if found <= 13 {
+        raw["schema_version"] = Value::from(14);
     }
     Ok(raw)
 }
@@ -876,6 +879,33 @@ mod tests {
             panic!("integrity must refuse the requirement record");
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    /// v13 → v14 (ADR-0063): a v13 file loads with no decoupling distance, a declared one
+    /// round-trips, and a non-positive one fails integrity.
+    #[test]
+    fn v14_decap_distance_migrates_and_round_trips() {
+        let plain = Project::new("v13-board");
+        let mut v: Value = serde_json::from_str(&to_json(&plain)).unwrap();
+        v["schema_version"] = Value::from(13);
+        let p = from_json(&v.to_string()).expect("a v13 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert_eq!(p, plain);
+        assert!(!to_json(&p).contains("decap_max_distance"));
+        let mut q = Project::new("v14-board");
+        q.constraints.decap_max_distance = Some(3_000_000);
+        let json = to_json(&q);
+        assert!(json.contains("\"decap_max_distance\": 3000000"), "{json}");
+        let back = from_json(&json).expect("a v14 project loads");
+        assert_eq!(back, q);
+        q.constraints.decap_max_distance = Some(0);
+        let problems = crate::integrity::check(&q);
+        assert!(
+            problems
+                .iter()
+                .any(|e| e.contains("decoupling distance must be positive")),
+            "{problems:?}"
+        );
     }
 
     /// v12 → v13 (ADR-0062): a v12 file loads with no footprint antenna keep-out, a declared one

@@ -1418,6 +1418,7 @@ pub fn command_samples() -> Vec<Command> {
             }),
             return_via_max_distance: Some(Some(2_000_000)),
             plane_min_neck_width: Some(Some(500_000)),
+            decap_max_distance: None,
         },
         SetManufacturing {
             config: ManufacturingConfig::default(),
