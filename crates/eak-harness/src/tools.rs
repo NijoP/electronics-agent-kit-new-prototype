@@ -258,6 +258,15 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
         empty(),
     ));
+    v.push(spec(
+        "bench_compare",
+        Read,
+        "Compare DC drops a person measured on a board with EAK's predicted drop (DRC-028 copper model) for this revision at the measured current: AGREES / DISAGREES (outside the measurement's own uncertainty) / UNKNOWN (missing model input) / REFUSED (another revision or an invalid record). Stores nothing; with no measurement the report is BLOCKED.",
+        props(
+            json!({"measurements": {"type": "array", "items": {"type": "object"}, "description": "DropMeasurement records: board_serial, revision, input_sha256, net, to (REFDES.PAD), current_a, measured_v, uncertainty_v, instrument, operator, measured_at"}}),
+            &["measurements"],
+        ),
+    ));
     v.extend(
         crate::intel::tool_specs()
             .into_iter()
@@ -1230,6 +1239,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
         }
+        "bench_compare" => crate::engineering::bench_compare(p, args)
+            .map_err(|e| fail(ErrorCode::InvalidArguments, e)),
         n if n.starts_with("intel_") => {
             crate::intel::read(engine, n, args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
         }

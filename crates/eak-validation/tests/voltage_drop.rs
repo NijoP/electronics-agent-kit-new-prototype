@@ -5,7 +5,7 @@ use eak_core::geom::mm;
 use eak_core::{
     CopperLayer, FootprintInstance, PinType, Point, Project, Rotation, Side, Stackup, Track,
 };
-use eak_validation::{drc, gates, CheckState, GateState, Report};
+use eak_validation::{bench, drc, gates, CheckState, GateState, Report};
 
 fn reason(r: &Report) -> String {
     let rr = r.rule_results.iter().find(|x| x.rule_id == "DRC-028");
@@ -144,4 +144,74 @@ fn schematic_power_nets_without_an_allowed_drop_are_unknown() {
         "{why}"
     );
     assert!(!why.contains("GND"), "{why}");
+}
+
+/// M9.8 (ADR-0076): a measurement of this revision at 1 A on `rail(true)`, to J2.1.
+fn measured(p: &Project, volts: f64) -> bench::DropMeasurement {
+    bench::DropMeasurement {
+        board_serial: "SN-1".into(),
+        revision: p.revision,
+        input_sha256: eak_validation::report::project_hash(p),
+        net: "PWR".into(),
+        to: "J2.1".into(),
+        current_a: 1.0,
+        measured_v: volts,
+        uncertainty_v: 0.002,
+        instrument: "test record".into(),
+        operator: "test".into(),
+        measured_at: "test".into(),
+    }
+}
+
+#[test]
+fn bench_comparison_is_blocked_without_a_measurement() {
+    let p = rail(true);
+    let r = bench::compare(&p, &[]);
+    assert_eq!(r.status, "BLOCKED");
+    assert!(r.comparisons.is_empty());
+    assert_eq!(r.unmeasured, vec!["PWR".to_string()]);
+    assert!(r
+        .limitations
+        .iter()
+        .any(|l| l.contains("EAK stores no measurement")));
+}
+
+#[test]
+fn bench_measurements_agree_disagree_or_are_refused() {
+    use bench::Agreement::*;
+    let p = rail(true);
+    let mut wrong_pad = measured(&p, 0.021);
+    wrong_pad.to = "J9.1".into();
+    let mut old_board = measured(&p, 0.021);
+    old_board.revision = p.revision + 1;
+    let mut no_current = measured(&p, 0.021);
+    no_current.current_a = 0.0;
+    let ms = [
+        measured(&p, 0.0215),
+        measured(&p, 0.030),
+        wrong_pad,
+        old_board,
+        no_current,
+    ];
+    let r = bench::compare(&p, &ms);
+    assert_eq!(r.status, "MEASURED");
+    assert!(r.unmeasured.is_empty(), "{:?}", r.unmeasured);
+    let got: Vec<_> = r.comparisons.iter().map(|c| c.agreement).collect();
+    assert_eq!(got, [Agrees, Disagrees, Unknown, Refused, Refused]);
+    // 1 A x 0.0210 ohm, as DRC-028 computes it.
+    let predicted = r.comparisons[0].predicted_v.unwrap();
+    assert!((predicted - 0.0210).abs() < 1e-3, "{predicted}");
+    assert!(r.comparisons[2].reason.contains("predicted sinks: J2.1"));
+    assert!(r.comparisons[3]
+        .reason
+        .contains("measure a board of this revision"));
+    assert!(r.comparisons[4].predicted_v.is_none());
+
+    // Without a single power-output part the source of the measurement is not known.
+    let q = rail(false);
+    let r = bench::compare(&q, &[measured(&q, 0.021)]);
+    assert_eq!(r.comparisons[0].agreement, Unknown);
+    assert!(r.comparisons[0]
+        .reason
+        .contains("no single power-output part"));
 }

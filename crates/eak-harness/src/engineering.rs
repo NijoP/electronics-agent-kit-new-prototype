@@ -63,6 +63,18 @@ pub fn power_analysis(p: &Project) -> Result<Value, String> {
     Ok(v)
 }
 
+/// `bench_compare`: supplied bench measurements against the predicted DC drop (M9.8,
+/// ADR-0076). An empty list is allowed and gives the BLOCKED report.
+pub fn bench_compare(p: &Project, args: &Value) -> Result<Value, String> {
+    let list = args
+        .get("measurements")
+        .cloned()
+        .ok_or("measurements is required (an array; empty when nothing was measured)")?;
+    let ms: Vec<eak_validation::bench::DropMeasurement> =
+        serde_json::from_value(list).map_err(|e| format!("measurements: {e}"))?;
+    serde_json::to_value(eak_validation::bench::compare(p, &ms)).map_err(|e| e.to_string())
+}
+
 /// `run_gates`: evaluate the fail-closed gates for the current revision.
 pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
     let fab = match args.get("fab_profile").and_then(Value::as_str) {
