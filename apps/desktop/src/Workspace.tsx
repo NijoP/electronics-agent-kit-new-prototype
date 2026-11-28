@@ -6,6 +6,7 @@ import { api, describeError } from "./api";
 import { useRealtimeDrc } from "./realtimeDrc";
 import { DomainPanel } from "./DomainPanel";
 import { RequirementsPanel } from "./RequirementsPanel";
+import { BenchPanel } from "./BenchPanel";
 import { ManufacturingPanel as FabricatorPrepPanel } from "./ManufacturingPanel";
 import { CommandPalette } from "./CommandPalette";
 import type { EditCtx } from "./EditContext";
@@ -1160,6 +1161,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
             <div className="side-scroll">
               <ManufacturingPanel result={exported} busy={busy} onExport={() => setDialog("export")} />
               <FabricatorPrepPanel revision={revision} onPrepared={setMessage} />
+              <BenchPanel revision={revision} busy={busy} onCommand={executeChecked} />
             </div>
           )}
           {sideView === "assets" && (

@@ -423,6 +423,9 @@ export type Command =
   | { type: "ClearRequirementField"; path: string }
   | { type: "ResolveRequirementConflict"; path: string; keep: number; owner: string; note: string | null }
   | { type: "ClassifyDomain" }
+  // Bench records (schema v12, ADR-0077): a person only; an agent's call is refused by the engine.
+  | { type: "RecordBenchMeasurement"; measurement: DropMeasurement }
+  | { type: "RecordLesson"; kind: LessonKind; text: string; board_serial: string | null; finding_ids: string[]; author: string }
   | { type: "UpsertRequirementItem"; item_id: string | null; kind: ReqItemKind; name: string; parent: string | null }
   | { type: "Batch"; commands: Command[]; label?: string | null };
 
@@ -1734,3 +1737,66 @@ export interface LibraryCatalogView {
 export type AnnotateOrder = "across" | "down";
 /** Which symbols Annotate numbers or resets (ADR-0046). */
 export type AnnotateScope = "unannotated" | "all" | "selection";
+
+// ---- bench measurements and lessons (M9.8, schema v12 ADR-0077; comparison ADR-0076): the
+// `bench_report` IPC. Every value is a person's record; EAK only predicts and compares.
+/** One DC drop a person measured on a board (`eak_core::DropMeasurement`). */
+export interface DropMeasurement {
+  board_serial: string;
+  /** Revision and EAK-IR hash of the design the board was built from. */
+  revision: number;
+  input_sha256: string;
+  net: string;
+  /** Sink pad, as `REFDES.PAD`. */
+  to: string;
+  current_a: number;
+  measured_v: number;
+  uncertainty_v: number;
+  instrument: string;
+  operator: string;
+  measured_at: string;
+}
+export type LessonKind = "rework" | "failure" | "observation";
+export interface Lesson {
+  id: string;
+  kind: LessonKind;
+  text: string;
+  board_serial?: string;
+  finding_ids?: string[];
+  author: string;
+  recorded_revision: number;
+  recorded_at_ms: number;
+}
+export interface RecordedMeasurement {
+  measurement: DropMeasurement;
+  recorded_revision: number;
+  recorded_at_ms: number;
+}
+export type Agreement = "AGREES" | "DISAGREES" | "UNKNOWN" | "REFUSED";
+export interface BenchComparison {
+  board_serial: string;
+  net: string;
+  to: string;
+  measured_v: number;
+  uncertainty_v: number;
+  predicted_v: number | null;
+  difference_v: number | null;
+  agreement: Agreement;
+  reason: string;
+  recorded: boolean;
+}
+export interface BenchView {
+  project_id: string;
+  revision: number;
+  /** EAK-IR hash of the design at this revision (what a board built now carries). */
+  input_sha256: string;
+  /** BLOCKED when no measurement of a board of this design exists, else MEASURED. */
+  status: "BLOCKED" | "MEASURED";
+  comparisons: BenchComparison[];
+  unmeasured: string[];
+  lessons: Lesson[];
+  source: string;
+  limitations: string[];
+  /** The recorded measurements as entered (instrument, operator, time). */
+  measurements: RecordedMeasurement[];
+}

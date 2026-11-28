@@ -36,6 +36,10 @@
 
 ## Consequences and limitations
 - EAK still measures nothing. The records are a person's, checked for form and binding only.
-- No desktop surface: the commands are reachable from the CLI, harness and MCP command tools
+- Desktop surface (M9.8 UI): the Bench panel in the Manufacturing side view reads the read-only
+  IPC `bench_report` (`compare` with nothing supplied, plus the recorded measurements as entered)
+  and records through `execute_command`, as the person named in the panel. "Built from this
+  revision" copies the revision and EAK-IR hash the engine reports; the person asserts it. The
+  commands are also reachable from the CLI, harness and MCP command tools
   (where an agent is refused).
 - `docs/REQUIREMENTS_TRACEABILITY.md` INT-04 counts 101 command tools.

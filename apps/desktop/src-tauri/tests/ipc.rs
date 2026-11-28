@@ -1161,3 +1161,66 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// M9.8 (ADR-0076, ADR-0077): the Bench panel's read. With nothing recorded the comparison is
+/// BLOCKED; a person's measurement and lesson recorded through `execute_command` show on the next
+/// read, the measurement as entered and compared (UNKNOWN here: the net has no copper path to
+/// predict a drop from), never as an agreement EAK did not compute.
+#[test]
+fn bench_report_is_blocked_until_a_person_records_a_measurement() {
+    use eak_core::{DropMeasurement, LessonKind};
+    use eak_validation::bench::Agreement;
+    let s = session();
+    assert!(bench_report(&s).is_err(), "no project open");
+    let d = tmpdir("bench");
+    create_project(&s, &path(&d), "Bench panel").unwrap();
+    let before = bench_report(&s).unwrap();
+    assert_eq!(before.report.status, "BLOCKED");
+    assert!(before.measurements.is_empty() && before.report.lessons.is_empty());
+    let m = DropMeasurement {
+        board_serial: "SN-001".into(),
+        revision: before.report.revision,
+        input_sha256: before.report.input_sha256.clone(),
+        net: "VIN".into(),
+        to: "R1.1".into(),
+        current_a: 0.5,
+        measured_v: 0.012,
+        uncertainty_v: 0.002,
+        instrument: "bench DMM".into(),
+        operator: "A. Engineer".into(),
+        measured_at: "2026-11-28".into(),
+    };
+    let r = execute_command(
+        &s,
+        0,
+        C::RecordBenchMeasurement {
+            measurement: Box::new(m),
+        },
+    )
+    .unwrap();
+    assert!(r.accepted, "{:?}", r.error);
+    let r = execute_command(
+        &s,
+        1,
+        C::RecordLesson {
+            kind: LessonKind::Rework,
+            text: "R1 footprint swapped for 0805".into(),
+            board_serial: Some("SN-001".into()),
+            finding_ids: vec![],
+            author: "A. Engineer".into(),
+        },
+    )
+    .unwrap();
+    assert!(r.accepted, "{:?}", r.error);
+    let after = bench_report(&s).unwrap();
+    assert_eq!(after.report.status, "MEASURED");
+    assert_eq!(after.measurements.len(), 1);
+    assert_eq!(after.measurements[0].measurement.instrument, "bench DMM");
+    let c = &after.report.comparisons[0];
+    assert!(c.recorded);
+    assert_eq!(c.agreement, Agreement::Unknown, "{c:?}");
+    assert!(c.predicted_v.is_none());
+    assert_eq!(after.report.lessons.len(), 1);
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
