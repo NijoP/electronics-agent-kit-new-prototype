@@ -469,6 +469,19 @@ jobs:
           UI_SCENARIO: scenarios/m4-requirements.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # M8.8 (ADR-0069): the unified Checks workspace over the checks_workspace IPC: a rule
+      # without its input queued as UNKNOWN (never PASS), Show on an ERC finding opens the
+      # schematic, and a declared height limit reported resolved since the baseline (SETUP:
+      # PlaceSymbol and SetDesignRules through execute_command).
+      - name: Run M8.8 Checks workspace scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/m8-checks
+          UI_SCENARIO: scenarios/m8-checks.json
+          GDK_BACKEND: x11
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # Fails the job when a scenario wrote no results file (it crashed or never ran); failing
       # rows already failed their own step. Runs before the upload, which still runs (always()).
       # The scenario list is every UI_OUT of this file, so a new scenario step is gated (and

@@ -1734,3 +1734,39 @@ export interface LibraryCatalogView {
 export type AnnotateOrder = "across" | "down";
 /** Which symbols Annotate numbers or resets (ADR-0046). */
 export type AnnotateScope = "unannotated" | "all" | "selection";
+
+// ---- unified Checks workspace (M8.8, ADR-0069): the `checks_workspace` IPC
+/** The next step that resolves a checks item. */
+export type CheckAction = "FIX_DESIGN" | "PROVIDE_INPUT" | "HUMAN_REVIEW" | "REVIEW_DISABLED_RULE" | "NOTE";
+export interface ChecksItem {
+  /** The finding id, or `<rule_id>-state` for a rule that was not evaluated. */
+  id: string;
+  /** "ERC", "DRC", "MECH" or "DFM". */
+  check: string;
+  rule_id: string;
+  state: CheckState;
+  /** Absent for a rule that was not evaluated (it is not a finding). */
+  severity?: Severity;
+  message: string;
+  objects: Id[];
+  location?: Point;
+  action: CheckAction;
+  fix?: string;
+}
+export interface ChecksRemediation {
+  resolved: string[];
+  persisting: string[];
+  new: string[];
+}
+export interface ChecksWorkspaceView {
+  project_id: string;
+  revision: number;
+  input_sha256: string;
+  /** Most urgent first. */
+  items: ChecksItem[];
+  by_object: Record<Id, string[]>;
+  counts: Partial<Record<CheckAction, number>>;
+  not_implemented: string[];
+  /** Present when the call passed the item ids of an earlier load. */
+  remediation: ChecksRemediation | null;
+}

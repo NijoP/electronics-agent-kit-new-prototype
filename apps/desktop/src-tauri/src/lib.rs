@@ -769,6 +769,31 @@ pub fn requirements_report(s: &Session) -> Result<RequirementsView, String> {
     })
 }
 
+/// The unified checks workspace of the open project (M8.8, ADR-0069): every ERC, DRC, MECH and
+/// DFM finding of the current revision and every rule that could not be evaluated, most urgent
+/// first, each with its objects and next action. Given the item ids of an earlier load, also
+/// which of them this revision resolved, kept or added. Read-only and recomputed per call.
+#[derive(Serialize)]
+pub struct ChecksWorkspaceView {
+    #[serde(flatten)]
+    pub workspace: eak_validation::workspace::Workspace,
+    pub remediation: Option<eak_validation::workspace::Remediation>,
+}
+
+pub fn checks_workspace(
+    s: &Session,
+    previous_ids: Option<Vec<String>>,
+) -> Result<ChecksWorkspaceView, String> {
+    use eak_validation::workspace;
+    let (_, p) = s.shared_project()?;
+    let w = workspace::build(&p);
+    let remediation = previous_ids.map(|ids| workspace::compare(&ids, &w));
+    Ok(ChecksWorkspaceView {
+        workspace: w,
+        remediation,
+    })
+}
+
 /// Engineering intelligence summary of the open project (ADR-0027): product classification,
 /// active domains, architecture, requirement coverage, missing information, conflicts, domain
 /// check outcomes and risks. Read-only and recomputed per call from the design and the stored
@@ -1409,7 +1434,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 110] = [
+pub const IPC_COMMANDS: [&str; 111] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1456,6 +1481,7 @@ pub const IPC_COMMANDS: [&str; 110] = [
     "library_components",
     "domain_classification",
     "requirements_report",
+    "checks_workspace",
     "intelligence_summary",
     "export_manufacturing",
     "bom_table",
@@ -1683,6 +1709,14 @@ pub mod cmd {
     #[tauri::command(rename_all = "snake_case")]
     pub async fn requirements_report(app: AppHandle) -> Result<super::RequirementsView, String> {
         blocking(app, Priority::P2, super::requirements_report).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn checks_workspace(
+        app: AppHandle,
+        previous_ids: Option<Vec<String>>,
+    ) -> Result<super::ChecksWorkspaceView, String> {
+        blocking(app, Priority::P2, move |s| super::checks_workspace(s, previous_ids)).await
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -1953,6 +1987,7 @@ pub fn run() {
             models::cmd::model_import_config,
             cmd::domain_classification,
             cmd::requirements_report,
+            cmd::checks_workspace,
             cmd::intelligence_summary,
             cmd::library_components,
             cmd::library_search,

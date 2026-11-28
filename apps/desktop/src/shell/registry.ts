@@ -8,7 +8,7 @@
 // and calls `registerWorkspace`. Nothing is registered by default: an entry exists only when a
 // module that opens something real registers it, so there are no placeholder controls.
 import { useSyncExternalStore, type ReactNode } from "react";
-import type { Command, CopperLayer, OpenProject } from "../types";
+import type { Command, CopperLayer, Finding, OpenProject } from "../types";
 
 /** What the shell tells a workspace. */
 export interface WorkspaceContext {
@@ -41,6 +41,11 @@ export interface WorkspaceContext {
   /** Copper layer keys hidden in the PCB layer manager, and its toggle (one visibility store). */
   layerHidden?: ReadonlySet<string>;
   toggleLayer?: (l: CopperLayer) => void;
+  /**
+   * Opens a finding the way the Findings panel does: the editor it belongs to, its objects
+   * selected and zoomed to. `check` is the report name ("ERC", "DRC", "MECH", "DFM").
+   */
+  showFinding?: (f: Finding, check: string) => void;
 }
 
 export interface WorkspaceEntry {
@@ -108,3 +113,9 @@ function subscribe(l: () => void) {
 export function useRegistryVersion(): number {
   return useSyncExternalStore(subscribe, () => version);
 }
+
+/**
+ * Id of the unified Checks workspace (M8.8). While it is registered the rail's Checks item opens
+ * it; without it the item shows the bottom dock's Findings tab.
+ */
+export const CHECKS_VIEW = "checks";

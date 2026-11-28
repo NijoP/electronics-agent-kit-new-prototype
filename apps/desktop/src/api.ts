@@ -54,6 +54,7 @@ import type {
   RecentProject,
   DomainReport,
   RequirementsView,
+  ChecksWorkspaceView,
   IntelligenceSummary,
   SimRequest,
   SimResult,
@@ -142,6 +143,7 @@ export const IPC_COMMANDS = [
   "library_model_read",
   "domain_classification",
   "requirements_report",
+  "checks_workspace",
   "intelligence_summary",
   "export_manufacturing",
   "bom_table",
@@ -367,6 +369,8 @@ export const api = {
   libraryModelRead: (path: string) => call<ArrayBuffer>("library_model_read", { path }),
   domainClassification: () => call<DomainReport>("domain_classification"),
   requirementsReport: () => call<RequirementsView>("requirements_report"),
+  /** M8.8: the unified checks queue; with earlier item ids, what this revision resolved, kept and added. */
+  checksWorkspace: (previousIds: string[] | null) => call<ChecksWorkspaceView>("checks_workspace", { previous_ids: previousIds }),
   intelligenceSummary: () => call<IntelligenceSummary>("intelligence_summary"),
   exportManufacturing: () => call<ExportResult>("export_manufacturing"),
   // D3 outputs: the BOM dialog preview and export, and the schematic/netlist documents.

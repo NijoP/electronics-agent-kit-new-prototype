@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { effectiveKeys, useKeymap } from "../settings/keymap";
 import { Icons } from "./icons";
 import { NavRail, type NavItem } from "./NavRail";
-import type { WorkspaceEntry } from "./registry";
+import { CHECKS_VIEW, type WorkspaceEntry } from "./registry";
 
 export type SideView = "overview" | "project" | "requirements" | "design" | "domain" | "manufacturing" | "assets";
 
@@ -110,13 +110,14 @@ export function ActivityBar({ sideView, sideOpen, onSide, workspace, onWorkspace
   };
   const shell = (a: ShellArea): NavItem => ({ id: a.id, label: a.label, icon: a.icon, title: a.title, shortcut: a.shortcut, run: a.run });
   const agentsApp = apps.find((a) => a.id === AGENTS_AREA);
+  const checksView = registered.find((w) => w.id === CHECKS_VIEW);
   const areas: NavItem[] = [
     ...(home ? [shell(home)] : []),
     ...EDITOR_WORKSPACES.map((w) => ws(w.id, w.label, Icons[w.id], keyOf(w.action))),
-    ...registered.map((w) => ws(w.id, w.label, w.icon, w.shortcut)),
+    ...registered.filter((w) => w !== checksView).map((w) => ws(w.id, w.label, w.icon, w.shortcut)),
     dock("library", "Library", Icons.parts, "parts, symbols and footprints"),
     agentsApp ? { ...shell(agentsApp), title: AGENTS_TITLE } : { id: "agents", label: "Agents", icon: Icons.sparkle, title: MODEL_SETTINGS_TITLE, run: onSettings },
-    dock("findings", "Checks", Icons.checks, "ERC and DRC findings"),
+    checksView ? ws(checksView.id, checksView.label, checksView.icon, checksView.shortcut) : dock("findings", "Checks", Icons.checks, "ERC and DRC findings"),
     side("manufacturing"),
     ...apps.filter((a) => a.id !== AGENTS_AREA).map(shell),
   ];

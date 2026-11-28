@@ -10,3 +10,6 @@ vi.mock("./workspaces/terminal.workspace", () => ({}));
 // Same for the 3D viewer (needs WebGL): app-level tests register their own stand-in where needed;
 // `viewer3d/scene.test.ts` covers the scene builder directly.
 vi.mock("./workspaces/viewer3d.workspace", () => ({}));
+// The Checks workspace reads the checks_workspace IPC on open; app-level tests run without it
+// (the rail's Checks item then shows the Findings tab) and `ChecksWorkspace.test.tsx` covers it.
+vi.mock("./workspaces/checks.workspace", () => ({}));

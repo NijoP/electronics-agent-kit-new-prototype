@@ -8,7 +8,7 @@ import { IPC_COMMANDS } from "../api";
 import { App } from "../App";
 import { fixture } from "../fixture.test-data";
 import { remapFileDocs } from "./documents";
-import { registerWorkspace, type WorkspaceContext } from "./registry";
+import { CHECKS_VIEW, registerWorkspace, type WorkspaceContext } from "./registry";
 
 let calls: { cmd: string; args: Record<string, unknown> }[];
 let files: Record<string, unknown[]>;
@@ -158,6 +158,38 @@ describe("registered workspaces", () => {
       // closing the tab unmounts the view (its GL context is released)
       fireEvent.click(tabs.getByRole("button", { name: "Close 3D" }));
       await waitFor(() => expect(screen.queryByText("board viewer")).toBeNull());
+    } finally {
+      off();
+    }
+  });
+  // M8.8: a registered Checks workspace takes the rail's Checks item (one entry, same place) and
+  // opens as a document with the common menus, not the 3D set; it can open a finding.
+  it("the registered Checks workspace takes the rail's Checks item and opens as a document", async () => {
+    const seen: WorkspaceContext[] = [];
+    const off = registerWorkspace({
+      id: CHECKS_VIEW,
+      placement: "eda",
+      label: "Checks",
+      icon: <i />,
+      render: (ctx) => {
+        seen.push(ctx);
+        return <div>checks queue</div>;
+      },
+    });
+    try {
+      await open();
+      const areas = within(bar().getByRole("group", { name: "Areas" }));
+      expect(areas.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Home", "Schematic", "PCB", "Library", "Agents", "Checks", "Manufacturing"]);
+      fireEvent.click(bar().getByRole("button", { name: "Checks" }));
+      await screen.findByText("checks queue");
+      const tabs = within(screen.getByRole("tablist", { name: "Documents" }));
+      expect(tabs.getByRole("tab", { name: "Checks" }).getAttribute("aria-selected")).toBe("true");
+      expect(bar().getByRole("button", { name: "Checks" }).getAttribute("aria-pressed")).toBe("true");
+      const menuBar = within(screen.getByRole("navigation", { name: "Application menu" }));
+      fireEvent.click(menuBar.getByRole("button", { name: "View" }));
+      expect(screen.queryByRole("menuitem", { name: /Top view/ })).toBeNull();
+      fireEvent.click(menuBar.getByRole("button", { name: "View" }));
+      expect(typeof seen[seen.length - 1].showFinding).toBe("function");
     } finally {
       off();
     }

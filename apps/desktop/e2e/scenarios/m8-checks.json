@@ -1,0 +1,28 @@
+{
+  "name": "M8.8 Checks workspace: one queue, unevaluated rules as UNKNOWN, object-linked findings, remediation",
+  "description": "Execution brief M8.8 (ADR-0069). On an isolated fixture with one unconnected resistor (SETUP: PlaceSymbol through execute_command), View › Go to Checks opens the unified Checks workspace as a document tab, read through the checks_workspace IPC: every ERC, DRC, MECH and DFM finding of the revision and every rule that could not be evaluated, most urgent first. MECH-001 has no declared height limit, so it is an item to act on (UNKNOWN: not evaluated, Provide the missing input), never a pass, and no item is shown as PASS. The Fix the design filter leaves the ERC findings; Show on one opens the schematic on the resistor it names (the same navigation as the Findings panel). Back in Checks, the first load is the baseline; declaring a maximum component height (SETUP: SetDesignRules through execute_command) makes the engine report MECH-001 as resolved since that baseline. The workspace computes nothing itself and edits nothing.",
+  "steps": [
+    { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
+    { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "M8 Checks Fixture", "folder": "m8-checks-fixture" },
+    { "id": "fixture-part", "do": "fixture-command", "title": "SETUP: one resistor, unconnected", "command": { "type": "PlaceSymbol", "sheet_id": null, "component_id": "R_0603", "position": { "x": 50000000, "y": 50000000 }, "rotation": "R0", "refdes": null, "value": null } },
+    { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "M8 Checks Fixture", "expect": "nav[aria-label=\"Application menu\"]" },
+    { "id": "m88-open", "do": "menu", "title": "M8.8: View › Go to Checks opens the Checks workspace, read through the checks_workspace IPC", "menu": "View", "item": "Go to Checks", "expect": "section[aria-label=\"Checks\"] ol[aria-label=\"Check items\"]", "timeout": 60000 },
+    { "id": "m88-tab", "do": "wait", "title": "M8.8: Checks is the active document tab", "selector": "[role=\"tablist\"][aria-label=\"Documents\"] [role=\"tab\"][aria-selected=\"true\"]", "text": "Checks", "shot": false },
+    { "id": "m88-unknown", "do": "wait", "title": "M8.8: MECH-001 without a height limit is UNKNOWN, an input to provide, never a pass", "selector": "section[aria-label=\"Checks\"] li[data-id=\"MECH-001-state\"][data-state=\"UNKNOWN\"][data-action=\"PROVIDE_INPUT\"] .badge", "text": "UNKNOWN: not evaluated" },
+    { "id": "m88-no-pass", "do": "absent", "title": "M8.8: no item in the queue is shown as PASS", "selector": "section[aria-label=\"Checks\"] li[data-state=\"PASS\"]", "shot": false },
+    { "id": "m88-filter", "do": "click", "title": "M8.8: the Fix the design filter leaves the findings that need a design change", "selector": "section[aria-label=\"Checks\"] [aria-label=\"Filter by next action\"] button[data-action=\"FIX_DESIGN\"]", "expect": "section[aria-label=\"Checks\"] li[data-action=\"FIX_DESIGN\"][data-id^=\"ERC\"] .checks-objects button" },
+    { "id": "m88-show", "do": "click", "title": "M8.8: Show opens the schematic on the object the finding names", "selector": "section[aria-label=\"Checks\"] li[data-action=\"FIX_DESIGN\"][data-id^=\"ERC\"] .checks-objects button", "text": "Show", "expect": "section[aria-label=\"Schematic view\"]" },
+    { "id": "m88-back", "do": "menu", "title": "Back to Checks", "menu": "View", "item": "Go to Checks", "expect": "section[aria-label=\"Checks\"] ol[aria-label=\"Check items\"]", "shot": false },
+    {
+      "id": "m88-declare",
+      "do": "fixture-commands",
+      "title": "SETUP: declare a 10 mm maximum component height (SetDesignRules); the engine reports MECH-001 resolved since the baseline",
+      "commands": [
+        { "type": "SetDesignRules", "min_track_width": null, "min_clearance": null, "min_drill": null, "min_annular_ring": null, "board_edge_clearance": null, "default_track_width": null, "default_clearance": null, "temp_rise_c": null, "max_component_height": 10000000 }
+      ],
+      "expect": "section[aria-label=\"Checks\"] ul[aria-label=\"Resolved items\"] li",
+      "expectText": "MECH-001-state"
+    },
+    { "id": "m88-gone", "do": "absent", "title": "M8.8: the MECH-001 item has left the queue", "selector": "section[aria-label=\"Checks\"] li[data-id=\"MECH-001-state\"]", "shot": false }
+  ]
+}
