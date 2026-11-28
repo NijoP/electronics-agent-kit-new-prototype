@@ -259,6 +259,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         empty(),
     ));
     v.push(spec(
+        "electrical_coverage",
+        Read,
+        "Electrical rule coverage of the current revision: every ERC rule and electrical DRC rule with its state (PASS, FAIL, WARNING, UNKNOWN, DISABLED), reason, source and source state, plus a NOT_IMPLEMENTED row for every check the reports list as missing and every uncovered concern of an active domain class. Never complete while a NOT_IMPLEMENTED row exists.",
+        empty(),
+    ));
+    v.push(spec(
         "engineering_rules",
         Read,
         "The versioned engineering rule registry (every rule: id, version, check, evaluator, source and its verification state, gates, requiring domain classes, fingerprint) and the rules the project's recorded domain classes compose, with any project configuration that weakens a required rule and the concerns no evaluator covers.",
@@ -1236,6 +1242,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
         }
+        "electrical_coverage" => serde_json::to_value(eak_validation::coverage::electrical(p))
+            .map_err(|e| fail(ErrorCode::Internal, e.to_string())),
         "engineering_rules" => {
             crate::engineering::engineering_rules(p).map_err(|e| fail(ErrorCode::Internal, e))
         }
