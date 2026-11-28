@@ -586,8 +586,10 @@ high-severity issues or misleading status claims. Gate state: **open**.
   - gap: no PR or main CI evidence yet · blocker: deps M3.5, journey F; no owner
 - [ ] M11.3 — All engineering, DRC/ERC, routing, DFM and release gates on supported acceptance projects · `NOT STARTED` · unassigned · deps: M7.11, M8
   - gap: no PR or main CI evidence yet · blocker: deps M7.11, M8; no owner
-- [ ] M11.4 — A precise feature matrix separating unit/CI/desktop/engineering/manufacturing/hardware evidence · `NOT STARTED` · unassigned · deps: M9.9
+- [ ] M11.4 — A precise feature matrix separating unit/CI/desktop/engineering/manufacturing/hardware evidence · `IMPLEMENTED - NOT VERIFIED` · ux-docs · deps: M9.9
+  - open: PR not yet opened (branch `fm/ux-m11-4`, base e0822c0): `docs/verification/EAK_ACCEPTANCE_MATRIX.md` (D9): 29 feature rows split by unit, CI, desktop, engineering, manufacturing and hardware evidence, with each goal's state, plus journeys A–F with today's evidence and blockers
   - groundwork: `FEATURE_MATRIX.md` (older rows need a re-audit)
+  - limits: compiled from `ROADMAP_EXECUTION.md`, `STATUS.md`, `FEATURE_MATRIX.md` and the repository; no CI log or ui-evidence run was re-read for it; M9.9 (its dependency) is NOT STARTED, so hardware cells stay BLOCKED
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M11.5 — Founder sign-off on product readiness and documented limitations · `NOT STARTED` · captain · deps: M11.1–M11.4
   - gap: no PR or main CI evidence yet · blocker: deps M11.1–M11.4
@@ -656,7 +658,7 @@ explicit, and the product completes its supported workflow reliably. Gate state:
 | D6 | `docs/product/EAK_AGENT_WORKSPACE_SPEC.md` | NOT STARTED | M1.5, M2.1 |
 | D7 | `docs/architecture/EAK_AGENT_RUNTIME.md` | NOT STARTED | M2.9, M3 |
 | D8 | `docs/architecture/EAK_ENGINEERING_KNOWLEDGE.md` | NOT STARTED | M4 |
-| D9 | `docs/verification/EAK_ACCEPTANCE_MATRIX.md` | NOT STARTED | Appendix A, M11.4 |
+| D9 | `docs/verification/EAK_ACCEPTANCE_MATRIX.md` | IMPLEMENTED - NOT VERIFIED (PR not yet opened) | Appendix A, M11.4 |
 | D10 | `STATUS.md`, `FEATURE_MATRIX.md`, release status, `README.md` kept to actual capability | IN PROGRESS (ongoing) | M10.9, M11.4 |
 
 ---
