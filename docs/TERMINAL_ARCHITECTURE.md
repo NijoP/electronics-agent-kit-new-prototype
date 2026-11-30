@@ -53,7 +53,8 @@ Windows has no foreground process group: idle there is a labelled heuristic (qui
 
 ## Context contract
 Sessions export `EAK_SESSION_ID`, `EAK_PROJECT_DIR`, `EAK_PROJECT_ID` (project spaces) and
-`EAK_TERMINAL_API_FILE`. `EAK_HARNESS_SOCKET`/`EAK_HARNESS_TOKEN_FILE` are not set yet.
+`EAK_TERMINAL_API_FILE`. When the desktop app's harness endpoint is running, every session also gets
+`EAK_HARNESS_SOCKET` and `EAK_HARNESS_TOKEN_FILE` (`apps/desktop/src-tauri/src/lib.rs`).
 
 ## Not done
 - Project file tree inside the Terminal workspace (to reuse the shell team's explorer).

@@ -1,6 +1,6 @@
 # Development
 
-Rules: `AGENTS.md`. Tests by level: `TESTING.md`. Decisions: `docs/decisions/`.
+Rules: `AGENTS.md`. Tests by level: `TESTING.md`. Decisions: `docs/decisions/`. Problems: `docs/TROUBLESHOOTING.md`.
 
 ## Prerequisites
 - Stable Rust 1.80+ (the locked dependencies may need a newer stable), Node.js 20.19+ or 22.12+ with npm (Vite 8).
@@ -30,12 +30,27 @@ cd apps/desktop && npm ci && npm run tauri dev
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --release
 bash scripts/check-no-python.sh && (cd apps/desktop && npm test)
 ```
-Low-memory machines: `docs/dev/LOW_MEMORY_DEVELOPMENT.md`, `scripts/ci-local.sh`. The only GitHub
-workflow, `.github/workflows/ci.yml`, is disabled on GitHub; add no workflows.
+Low-memory machines: `docs/dev/LOW_MEMORY_DEVELOPMENT.md`, `scripts/ci-local.sh`.
+
+## CI (GitHub Actions)
+Three workflows run on GitHub; CI is the evidence the roadmap counts (`ROADMAP_EXECUTION.md`).
+- `ci.yml` (every pull request and push to `main`): `linux` (Python-free check, engine-boundary check,
+  release-doc and status-evidence checks, frontend typecheck and tests, UI inventory diff, frontend
+  build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking and a large-board benchmark in Chrome under Xvfb) and `cross-platform`
+  (frontend build, clippy and workspace tests on Windows, macOS arm64 and macOS x64).
+- `ui-evidence.yml` (changes under `apps/desktop/`, or manual): builds the app, drives data-driven
+  scenarios in a real window under Xvfb and uploads screenshots. Not a required check. How to add a
+  scenario: `docs/qa/UI_EVIDENCE.md`. `STATUS.md`, `FEATURE_MATRIX.md` and `README.md` may cite only
+  scenarios it runs (`scripts/check-status-evidence.sh`).
+- `release.yml` (version tag or manual): builds unsigned bundles and the `eak` CLI from a commit whose
+  `ci` run is green, checksums them and publishes a GitHub Release with a provenance file.
+
+Add or change a workflow only as part of a reviewed goal; never weaken a check to make it pass.
 
 ## Adding a workspace
 Drop `apps/desktop/src/workspaces/<name>.workspace.tsx` that calls `registerWorkspace`
-(`apps/desktop/src/workspaces/README.md`). The Terminal workspace is registered this way.
+(`apps/desktop/src/workspaces/README.md`). The Terminal, Agents and 3D viewer workspaces are
+registered this way.
 
 ## Third-party code
 Only under `third_party/licenses/` with notices; see `docs/LICENSES_AND_ATTRIBUTION.md`.

@@ -1,0 +1,78 @@
+# Troubleshooting
+
+Short fixes for problems in the running app, the `eak` CLI and agents. Install and build problems
+are in [INSTALL.md](INSTALL.md#troubleshooting). Each entry names the code that produces the
+message, so you can check it. These procedures were written from the code on `main` (e0822c0) and
+**have not been run as a checked procedure** on any platform.
+
+## Projects
+
+**"project is locked: it is already open in this EAK app" / "... open in another EAK window or process"**
+Only one writer per project is allowed. The lock is the `.lock` file in the project folder
+(`crates/eak-runtime/src/store.rs`). Close the other window or process. EAK never overrides a
+live holder, and it never overrides one it cannot check ("cannot be taken over safely").
+
+**"project is locked: the previous session was interrupted; recover and open to continue"**
+The previous holder is proven gone, for example after a crash. Choose recover and open: EAK removes
+the stale lock and reconciles the journal (next entry).
+
+**"interrupted operation(s) ... have an unknown outcome; inspect the project and acknowledge recovery before editing"**
+A write was interrupted, and the revision on disk matches neither side of it (UNKNOWN_OUTCOME,
+[ARCHITECTURE.md](ARCHITECTURE.md#crash-safety)). Writes stay blocked, and the block survives a
+reopen (`recovery.blocked` in the project folder). Inspect the project, then acknowledge recovery
+in the app. Diagnostics lists each interrupted operation as committed, rolled back or unknown. Do
+not delete `recovery.blocked` by hand: that skips the check.
+
+**A project from a newer EAK will not open**
+The IR is at schema v11. `eak-core::migrate` upgrades older files and refuses unknown or newer
+ones rather than guess. Open the project with the EAK version that wrote it.
+
+## Agents and the `eak` CLI / MCP server
+
+| Error code | Meaning | What to do |
+|---|---|---|
+| `stale_revision` (exit 4) | The project changed since you read it | Re-read, re-plan and retry. Never force it. |
+| `project_locked` | Another process holds the lock, and the app is not serving the project | Open the project in the EAK app, so calls go through its endpoint, or close the other holder |
+| `app_unreachable` | The app has the project open (`<project>/.harness.json`), but its endpoint returned an error | Restart the app. A record left by an app that has exited is skipped without an error. |
+| `auth_failed` | The harness token was rejected | Use a shell from the app's Terminal workspace, which exports `EAK_HARNESS_TOKEN_FILE`, or restart the app |
+| `project_mismatch` | `EAK_PROJECT_ID` / `--project-id` names a different project | Point `EAK_PROJECT_DIR` at the right folder |
+| `approval_required` | A destructive command without the user's opt-in | Only the user sets `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` / `--allow-destructive`. An agent must not set it. |
+
+All codes are listed in [AGENT_HARNESS.md](AGENT_HARNESS.md#errors). In propose mode
+(`EAK_HARNESS_APPLY_MODE=propose`) the project never changes, so a reply that nothing changed is
+expected there.
+
+**Settings › AI tools shows a tool as not found, not signed in, unknown or unsupported**
+`crates/eak-agents` looks for installed CLIs (Claude Code, Codex, ...) and asks each one for its
+sign-in state with the tool's own command.
+- Not found: install the tool and put it on `PATH`.
+- Not signed in: sign in through the tool itself. EAK stores no key for it.
+- Unknown: the tool did not say, and EAK does not guess.
+- Unsupported: EAK has no confirmed flag for that action with that tool, so it does not try one.
+
+**Terminal sessions have no harness variables**
+Sessions get `EAK_HARNESS_SOCKET` and `EAK_HARNESS_TOKEN_FILE` only when the app's harness
+endpoint started (`apps/desktop/src-tauri/src/lib.rs`). Without them, the CLI still finds an open
+app through `<project>/.harness.json`, or it works on the project directly under the lock.
+
+## Simulation
+
+**"ngspice is not installed or not on PATH"**
+Simulation is optional. Install ngspice (Debian/Ubuntu: `sudo apt install ngspice`, macOS:
+`brew install ngspice`, Windows: ngspice.sourceforge.io), or set `EAK_NGSPICE` to the executable.
+The harness reports this as `simulator_unavailable`.
+
+## Platform notes
+
+- **Windows:** a terminal session's idle state is a heuristic based on quiet output, because
+  Windows has no foreground process group ([TERMINAL_ARCHITECTURE.md](TERMINAL_ARCHITECTURE.md)).
+- **Windows and macOS:** builds are unsigned, so SmartScreen and Gatekeeper warn on first launch
+  ([INSTALL.md](INSTALL.md#troubleshooting)).
+- **Checks are green but the board still looks wrong:** every report lists `not_implemented` and
+  `limitations`. An unknown check is never a pass, and no output is manufacturing-ready. Read the
+  limitations before you trust a result.
+
+## Reporting a problem
+
+Include the EAK commit (the installer prints it), the exact message, and what Diagnostics shows. Do
+not attach API keys, `.harness.json` tokens or copyrighted datasheets.
