@@ -253,6 +253,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
     ));
     v.push(spec(
+        "checks_workspace",
+        Read,
+        "The unified checks queue of the current revision: every ERC/DRC/MECH/DFM finding and every rule that could not be evaluated (UNKNOWN, needs human approval, disabled), most urgent first, each with its objects, location, next action (FIX_DESIGN, PROVIDE_INPUT, HUMAN_REVIEW, REVIEW_DISABLED_RULE, NOTE) and suggested fix; an object -> item index for cross-probing; and, given previous_ids from an earlier call, which items a change resolved, which persist and which are new. Read-only.",
+        props(json!({"previous_ids": {"type": "array", "items": {"type": "string"}, "description": "item ids from an earlier checks_workspace call"}}), &[]),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -1226,6 +1232,19 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         }
         "calc_copper_voltage_drop" => {
             crate::engineering::voltage_drop(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
+        }
+        "checks_workspace" => {
+            let w = eak_validation::workspace::build(p);
+            let mut v =
+                serde_json::to_value(&w).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+            if let Some(prev) = args.get("previous_ids").and_then(Value::as_array) {
+                let ids: Vec<String> = prev
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect();
+                v["remediation"] = json!(eak_validation::workspace::compare(&ids, &w));
+            }
+            Ok(v)
         }
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))

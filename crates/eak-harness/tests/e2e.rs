@@ -451,3 +451,26 @@ fn cli_records_requirements_and_an_agent_never_confirms_them() {
     assert_eq!(usb["source"]["kind"], "calculation", "{r}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0069 (M8.8) through the real CLI: unevaluated rules sit in the checks queue with the next
+/// action, and previous ids report what persists.
+#[test]
+fn cli_reads_the_checks_workspace_and_tracks_remediation() {
+    let root = temp_dir("workspace");
+    let dir = root.join("ws.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Workspace"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "checks_workspace"]);
+    assert_eq!(code, 0, "{r}");
+    let items = r["result"]["items"].as_array().unwrap();
+    let mech = items.iter().find(|i| i["id"] == "MECH-001-state").unwrap();
+    assert_eq!(mech["action"], "PROVIDE_INPUT", "{mech}");
+    let ids: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
+    let args = json!({ "previous_ids": ids }).to_string();
+    let (code, again) = eak(&dir, &["call", "checks_workspace", &args]);
+    assert_eq!(code, 0, "{again}");
+    let rem = &again["result"]["remediation"];
+    assert_eq!(rem["resolved"], json!([]), "{again}");
+    assert_eq!(rem["new"], json!([]), "{again}");
+    let _ = std::fs::remove_dir_all(root);
+}
