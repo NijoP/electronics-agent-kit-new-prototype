@@ -17,6 +17,7 @@ pub mod report;
 pub mod sourcing;
 pub mod state;
 pub mod stress;
+pub mod thermal;
 
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};
