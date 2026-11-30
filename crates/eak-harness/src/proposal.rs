@@ -28,7 +28,7 @@ use eak_runtime::command::{self, Command, CommandError, OperationClass};
 use eak_runtime::delta::{self, Change};
 use eak_runtime::store;
 use eak_runtime::{Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine};
-use eak_validation::Report;
+use eak_validation::{gates, GateState, Report};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -169,6 +169,37 @@ pub struct CheckDelta {
     pub label: Label,
 }
 
+/// One gate whose state the selection changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GateChange {
+    pub id: String,
+    pub required: bool,
+    pub before: GateState,
+    pub after: GateState,
+    /// The gate's reasons on the copy.
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VerificationState {
+    /// The copy is worse: a new error finding, a rule newly UNKNOWN, or a worse gate.
+    Regresses,
+    /// The implemented checks and gates found nothing worse. Not a proof of correctness.
+    NoRegressionFound,
+    /// The selection could not be checked (stale, failing, empty); see `reasons`.
+    NotVerified,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Verification {
+    pub state: VerificationState,
+    pub reasons: Vec<String>,
+    pub basis: &'static str,
+}
+
+const VERIFICATION_BASIS: &str = "recomputed by EAK on a copy of the project: ERC and DRC findings and rule states, and every gate with the built-in fabrication profile, before and after the selected steps; implemented checks only, so NO_REGRESSION_FOUND does not prove the proposal correct";
+
 /// An evidence line of a review, labelled by EAK.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Evidence {
@@ -190,6 +221,11 @@ pub struct Review {
     /// Total delta of the selection on the copy (what Apply would journal).
     pub changes: Vec<Change>,
     pub checks: Vec<CheckDelta>,
+    /// Gates (ADR-0021, built-in fabrication profile) whose state differs between the project
+    /// and the copy: covers MECH and DFM through their gates (ADR-0070).
+    pub gates: Vec<GateChange>,
+    /// EAK's own verdict on the selection, recomputed here, never the agent's (ADR-0070).
+    pub verification: Verification,
     pub evidence: Vec<Evidence>,
     /// Why the selection cannot be applied as it stands, or `None`.
     pub problem: Option<String>,
@@ -528,6 +564,82 @@ fn evidence(p: &Proposal, base_revision: u64, checks: &[CheckDelta]) -> Vec<Evid
     v
 }
 
+/// Seriousness of a gate state for comparing before and after: FAIL > UNKNOWN / NOT_RUN > PASS.
+fn gate_rank(s: GateState) -> u8 {
+    match s {
+        GateState::Pass => 0,
+        GateState::Unknown | GateState::NotRun => 1,
+        GateState::Fail => 2,
+    }
+}
+
+/// Gates whose state differs between the project and the copy (built-in fabrication profile).
+fn gate_changes(base: &Project, copy: &Project) -> Vec<GateChange> {
+    let fab = eak_validation::dfm::fabricator_standard();
+    let before = gates::evaluate(base, Some(&fab));
+    let after = gates::evaluate(copy, Some(&fab));
+    after
+        .gates
+        .iter()
+        .filter_map(|g| {
+            let was = before.gates.iter().find(|b| b.id == g.id).map(|b| b.state);
+            let was = was.unwrap_or(GateState::NotRun);
+            (was != g.state).then(|| GateChange {
+                id: g.id.clone(),
+                required: g.required,
+                before: was,
+                after: g.state,
+                reasons: g.reasons.clone(),
+            })
+        })
+        .collect()
+}
+
+/// EAK's verdict on a review: NOT_VERIFIED while it has a problem, REGRESSES on any new error
+/// finding, rule newly UNKNOWN or worse gate, else NO_REGRESSION_FOUND.
+pub fn verify(r: &Review) -> Verification {
+    let v = |state, reasons| Verification {
+        state,
+        reasons,
+        basis: VERIFICATION_BASIS,
+    };
+    if let Some(p) = &r.problem {
+        return v(VerificationState::NotVerified, vec![p.clone()]);
+    }
+    if r.checks.is_empty() {
+        let why = "the selection was not checked".to_string();
+        return v(VerificationState::NotVerified, vec![why]);
+    }
+    let mut reasons = vec![];
+    for c in &r.checks {
+        let errors = c
+            .appeared
+            .iter()
+            .filter(|f| f.severity == eak_validation::Severity::Error)
+            .count();
+        if errors > 0 {
+            reasons.push(format!("{}: {errors} new error finding(s)", c.check));
+        }
+        for u in &c.newly_unknown {
+            reasons.push(format!("{}: newly UNKNOWN {u}", c.check));
+        }
+    }
+    for g in &r.gates {
+        if gate_rank(g.after) > gate_rank(g.before) {
+            let kind = if g.required { "required" } else { "advisory" };
+            reasons.push(format!(
+                "{kind} gate {} goes from {:?} to {:?}",
+                g.id, g.before, g.after
+            ));
+        }
+    }
+    if reasons.is_empty() {
+        v(VerificationState::NoRegressionFound, reasons)
+    } else {
+        v(VerificationState::Regresses, reasons)
+    }
+}
+
 // ---------------------------------------------------------------- review
 
 /// Review a stored proposal against the engine's project: the selection's delta, check delta
@@ -535,6 +647,16 @@ fn evidence(p: &Proposal, base_revision: u64, checks: &[CheckDelta]) -> Vec<Evid
 /// stands (stale, discarded, failing on the copy, bad selection) is still returned, with the
 /// reason in `problem`.
 pub fn review(engine: &Engine, id: &str, steps: Option<&[usize]>) -> Result<Review, CommandError> {
+    let mut out = review_on_copy(engine, id, steps)?;
+    out.verification = verify(&out);
+    Ok(out)
+}
+
+fn review_on_copy(
+    engine: &Engine,
+    id: &str,
+    steps: Option<&[usize]>,
+) -> Result<Review, CommandError> {
     let p = load(&project_dir(engine)?, id)?;
     let base = engine.project();
     let mut out = Review {
@@ -544,6 +666,12 @@ pub fn review(engine: &Engine, id: &str, steps: Option<&[usize]>) -> Result<Revi
         steps: vec![],
         changes: vec![],
         checks: vec![],
+        gates: vec![],
+        verification: Verification {
+            state: VerificationState::NotVerified,
+            reasons: vec![],
+            basis: VERIFICATION_BASIS,
+        },
         evidence: vec![],
         problem: None,
         note: REVIEW_NOTE,
@@ -598,6 +726,7 @@ pub fn review(engine: &Engine, id: &str, steps: Option<&[usize]>) -> Result<Revi
         out.problem = Some("the selected steps change nothing".into());
     }
     out.checks = checks(base, &sim.project);
+    out.gates = gate_changes(base, &sim.project);
     out.evidence = evidence(p, base.revision, &out.checks);
     Ok(out)
 }
