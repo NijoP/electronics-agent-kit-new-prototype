@@ -67,8 +67,9 @@ More: [docs/DEVELOPMENT.md](DEVELOPMENT.md), [TESTING.md](../TESTING.md).
 
 ## What is in the box
 
-States follow the [capability matrix](development/CAPABILITY_GAP_MATRIX.md). "Reviewed" means read
-and statically checked only; nothing here is verified on the current tree.
+A coarse summary. "Reviewed" means read and statically checked. Per-feature evidence (unit, CI,
+real-window, engineering, manufacturing, hardware) is in [FEATURE_MATRIX.md](../FEATURE_MATRIX.md) and
+[STATUS.md](../STATUS.md); where they disagree with this table, they win. Nothing here is hardware-validated.
 
 | Capability | State |
 |---|---|
@@ -98,8 +99,11 @@ and statically checked only; nothing here is verified on the current tree.
 | `crates/eak-intelligence` | Optional model providers, typed tools, approvals, knowledge search |
 | `crates/eak-terminal` | PTY sessions, process status, local control API |
 | `crates/eak-harness` | `eak` CLI, MCP server and app endpoint for agents |
-| `apps/desktop` | Tauri 2 shell and React/TypeScript UI (EDA and Terminal workspaces) |
-| `scripts/`, `install.sh`, `install.ps1` | Build and source-install scripts |
+| `crates/eak-agents` | Finds installed coding-agent CLIs, reads their sign-in state, registers `eak-mcp`, headless sessions |
+| `crates/eak-library` | Component library: MPN-keyed parts, part sources, land patterns, KiCad export, SQLite library db |
+| `apps/desktop` | Tauri 2 shell and React/TypeScript UI (EDA, Terminal, Agents and 3D viewer workspaces) |
+| `scripts/`, `install.sh`, `install.ps1` | Build, install and CI check scripts (`check-no-python.sh`, `check-engine-boundary.sh`, `check-release-docs.sh`, `check-status-evidence.sh`) |
+| `.github/workflows/` | `ci.yml` (Linux, render QA, Windows and macOS arm64/x64), `ui-evidence.yml` (real-window scenarios under Xvfb), `release.yml` (unsigned bundles from a CI-green commit) |
 | `docs/` | Architecture, ADRs, engineering rules, status records |
 
 ## Architecture in five bullets
@@ -124,10 +128,11 @@ flowchart LR
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](ARCHITECTURE.md) · [docs/PRODUCT_VISION.md](PRODUCT_VISION.md) · [ROADMAP.md](ROADMAP.md)
+- [docs/ARCHITECTURE.md](ARCHITECTURE.md) · [docs/PRODUCT_VISION.md](PRODUCT_VISION.md) · [ROADMAP.md](../ROADMAP.md) · [ROADMAP_EXECUTION.md](../ROADMAP_EXECUTION.md)
+- Problems: [docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md) (project lock, recovery, agents, harness, simulation) · install problems: [docs/INSTALL.md](INSTALL.md#troubleshooting)
 - Agents: [docs/AGENT_HARNESS.md](AGENT_HARNESS.md) · [docs/ENGINEERING_API.md](ENGINEERING_API.md) · [docs/TERMINAL_ARCHITECTURE.md](TERMINAL_ARCHITECTURE.md)
 - Decisions (ADRs): [docs/decisions](decisions)
-- State of the work: [STATUS.md](../STATUS.md) · [FEATURE_MATRIX.md](FEATURE_MATRIX.md) · [docs/development/NEXT_ACTION.md](development/NEXT_ACTION.md) · [docs/development/STATIC_REVIEW.md](development/STATIC_REVIEW.md)
+- State of the work: [STATUS.md](../STATUS.md) · [FEATURE_MATRIX.md](../FEATURE_MATRIX.md) · [docs/development/NEXT_ACTION.md](development/NEXT_ACTION.md) · [docs/development/STATIC_REVIEW.md](development/STATIC_REVIEW.md)
 - Install and platforms: [docs/INSTALL.md](INSTALL.md) · [docs/PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) · [docs/SECURITY.md](SECURITY.md)
 
 ## Contributing
