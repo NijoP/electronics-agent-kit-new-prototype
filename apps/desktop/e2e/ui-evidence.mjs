@@ -590,19 +590,20 @@ const handlers = {
     await new Promise((r) => mockServer.listen(0, "127.0.0.1", r));
     const port = mockServer.address().port;
     const baseUrl = `http://127.0.0.1:${port}/v1`;
-    await ipc("model_save_provider", {
-      input: {
-        id: s.id ?? "e2e_mock",
+    const savedProv = await ipc("model_save_provider", {
+      profile: {
+        id: s.id ?? null,
         label: s.label ?? "Test OpenAI Server",
-        provider: "custom_openai",
+        provider: "openai-compatible",
+        kind: "open_ai_compatible",
         base_url: baseUrl,
         model: "eak-test-model",
-        api_key: null,
-        key_required: false,
-        extra_headers: [],
+        org_id: null,
+        project_id: null,
       },
+      api_key: null,
     });
-    await ipc("model_set_default", { id: s.id ?? "e2e_mock" });
+    await ipc("model_set_default", { id: savedProv.id });
     return `SETUP (deterministic OpenAI-compatible mock server at ${baseUrl}; not a UI action)`;
   },
   async reload(s) {
