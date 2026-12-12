@@ -114,6 +114,38 @@ function Install-Eak {
     if (-not (Test-Path $exe)) { throw "installed, but $exe was not found" }
     Info "installed: $dir (registered in Apps & features as EAK $($app.DisplayVersion))"
 
+    Step 'Refreshing shortcuts and icon cache'
+    $sh = New-Object -ComObject WScript.Shell
+    $shortcutPaths = @(
+      (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'EAK.lnk'),
+      (Join-Path ([Environment]::GetFolderPath('Programs')) 'EAK.lnk')
+    )
+    foreach ($lnk in $shortcutPaths) {
+      if ((Test-Path $lnk) -or ($lnk -like '*Desktop*')) {
+        $sc = $sh.CreateShortcut($lnk)
+        $sc.TargetPath = $exe
+        $sc.WorkingDirectory = $dir
+        $sc.IconLocation = "$exe,0"
+        $sc.Description = 'EAK - Electronics Agent Kit'
+        $sc.Save()
+        Info "updated shortcut: $lnk -> $exe,0"
+      }
+    }
+    try {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EakShellNotify {
+  [DllImport("shell32.dll")]
+  public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+'@ -ErrorAction SilentlyContinue
+      [EakShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+      $ie4 = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
+      if (Test-Path $ie4) { Start-Process -FilePath $ie4 -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue }
+      Info 'refreshed Windows Explorer icon cache'
+    } catch { }
+
 
     if ($env:EAK_NO_LAUNCH -eq '1') { Step 'Skipping launch check' }
     else {
