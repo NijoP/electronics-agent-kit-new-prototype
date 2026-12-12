@@ -37,7 +37,7 @@
 //!   v8 meaning (v8 recorded none). Only the version number changes; a v9 file is refused by v8
 //!   builds, which would silently drop the record.
 //! * v9 → v10 (ADR-0059): the reference-plane inputs `constraints.return_via_max_distance` and
-//!   `constraints.plane_min_neck_width` are new and absent means undeclared: DRC-030 and the plane
+//!   `constraints.plane_min_neck_width` are new and absent means undeclared: DRC-031 and the plane
 //!   neck check are UNKNOWN, never PASS, exactly the v9 meaning. Only the version number changes; a
 //!   v10 file is refused by v9 builds, which would silently drop the declared limits.
 //! * v10 → v11 (ADR-0060): a requirement entry's `conflicts` (competing values not yet resolved)
