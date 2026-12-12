@@ -581,7 +581,10 @@ impl Agent {
         }
     }
 
-    fn resolve_project_rel(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    fn resolve_project_rel(
+        root: &std::path::Path,
+        rel: &str,
+    ) -> Result<std::path::PathBuf, String> {
         let mut p = root.to_path_buf();
         for comp in std::path::Path::new(rel).components() {
             match comp {
@@ -624,7 +627,10 @@ impl Agent {
                     "size": size,
                 }));
             }
-            return (json!({ "subdir": subdir, "entries": items }).to_string(), false);
+            return (
+                json!({ "subdir": subdir, "entries": items }).to_string(),
+                false,
+            );
         }
         let Some(rel) = call.arguments.get("path").and_then(|v| v.as_str()) else {
             return ("missing required string argument 'path'".into(), true);

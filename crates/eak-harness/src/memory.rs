@@ -141,7 +141,8 @@ impl ProjectMemoryStore {
         let tmp = path.with_extension("json.tmp");
         {
             let mut f = fs::File::create(&tmp).map_err(|e| format!("write memory tmp: {e}"))?;
-            f.write_all(&data).map_err(|e| format!("write memory: {e}"))?;
+            f.write_all(&data)
+                .map_err(|e| format!("write memory: {e}"))?;
             f.sync_all().map_err(|e| format!("sync memory: {e}"))?;
         }
         fs::rename(&tmp, &path).map_err(|e| format!("commit memory: {e}"))?;
@@ -175,7 +176,8 @@ mod tests {
         let store = ProjectMemoryStore::open(&dir).unwrap();
         let mut mem = ProjectMemory::empty("prj_stm32");
         mem.objectives = "Commercial STM32 Nucleo-64 WiFi + BLE board".into();
-        mem.decisions.push("MCU: STM32F411RE + ESP32-C6-MINI-1".into());
+        mem.decisions
+            .push("MCU: STM32F411RE + ESP32-C6-MINI-1".into());
         store.save(mem).unwrap();
         store
             .record_progress("prj_stm32", "Configured 4-layer stackup (r1)")

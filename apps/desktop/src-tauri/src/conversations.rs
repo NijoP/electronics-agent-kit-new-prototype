@@ -626,12 +626,19 @@ pub fn send_message_with_provider(
             if run.revision_after > revision_before {
                 let _ = mem_store.record_progress(
                     pid,
-                    &format!("Applied changes r{revision_before} -> r{}", run.revision_after),
+                    &format!(
+                        "Applied changes r{revision_before} -> r{}",
+                        run.revision_after
+                    ),
                 );
             } else if let Some(ref p) = proposal {
                 let _ = mem_store.record_progress(
                     pid,
-                    &format!("Proposed {} step(s) (#{}, r{revision_before})", p.steps.len(), p.id),
+                    &format!(
+                        "Proposed {} step(s) (#{}, r{revision_before})",
+                        p.steps.len(),
+                        p.id
+                    ),
                 );
             }
         }
@@ -849,10 +856,7 @@ pub mod cmd {
     }
 
     #[tauri::command(async, rename_all = "snake_case")]
-    pub fn project_memory_get(
-        chat: State<'_, ChatState>,
-        project_id: String,
-    ) -> R<ProjectMemory> {
+    pub fn project_memory_get(chat: State<'_, ChatState>, project_id: String) -> R<ProjectMemory> {
         match chat.memory.as_ref() {
             Some(store) => store.get(&project_id),
             None => Ok(ProjectMemory::empty(project_id)),
