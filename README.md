@@ -28,6 +28,8 @@ Execution roadmap (goals, owners, evidence, completion marks): [ROADMAP_EXECUTIO
 - [Benefits](#benefits)
 - [Features and limitations](#features-and-limitations)
 - [Install](#install)
+  - [Install with AI coding agents (Claude Code, Codex, OpenCode, etc.)](#install-with-ai-coding-agents-claude-code-codex-opencode-etc)
+  - [Supported platforms](#supported-platforms)
 - [Getting started](#getting-started)
 - [Using EAK](#using-eak)
 - [Architecture](#architecture)
@@ -133,6 +135,22 @@ Other limits: nothing is code-signed or notarized; no Linux arm64 or Windows arm
 import; nothing has been tested on real hardware.
 
 ## Install
+
+### Install with AI coding agents (Claude Code, Codex, OpenCode, etc.)
+
+If you use an AI terminal or coding agent (such as **Claude Code**, **Codex**, **OpenCode**, **Cursor**, **Aider**, or **Antigravity**), copy and paste this prompt directly into your agent to install or update EAK on your computer:
+
+```text
+Please install or update EAK (Electronics Agent Kit) from https://github.com/NijoP/electronics-agent-kit-new-prototype on my machine:
+1. Detect my OS platform (Windows x64, Linux x86_64, or macOS).
+2. Check prerequisites (Rust stable, Node.js 20.19+/22.12+, MSVC C++ Build Tools & WebView2 on Windows, WebKitGTK on Linux).
+3. Run the one-command installer:
+   - On Windows (PowerShell):
+     irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex
+   - On Linux / macOS (Bash):
+     curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash
+4. Verify that eak, eak-mcp, and eak-desktop are installed, registered in PATH, and launch properly.
+```
 
 ### Supported platforms
 
