@@ -103,7 +103,7 @@ function ProposalCard({
             <li key={step.id} className="ag-proposal-step" data-step-id={step.id}>
               <div className="ag-proposal-step-head">
                 <code>{cmdType}</code>
-                <Pill tone={step.class === "Destructive" ? "warn" : "info"}>{step.class}</Pill>
+                <Pill tone={step.class === "destructive" ? "warn" : "info"}>{step.class}</Pill>
                 {st.status === "applied" && <Pill tone="ok">Applied</Pill>}
                 {st.status === "rejected" && <Pill tone="neutral">Rejected</Pill>}
                 {st.status === "error" && <Pill tone="bad">Rejected by engine</Pill>}
@@ -226,17 +226,18 @@ export function ConversationPanel({
   const endRef = useRef<HTMLDivElement>(null);
 
   const activeProvider = providers.find((p) => p.id === selectedProviderId) ?? null;
+  const activeProvModel = (activeProvider?.model ?? "").trim();
   const providerReady =
     activeProvider !== null &&
-    (activeProvider.has_key || !activeProvider.requires_key) &&
-    (selectedModel.trim().length > 0 || activeProvider.model.trim().length > 0);
+    (activeProvider.has_key || !activeProvider.needs_key) &&
+    (selectedModel.trim().length > 0 || activeProvModel.length > 0);
   const sendBlocker = streaming.active
     ? "Generation is in progress"
     : !activeProvider
       ? "No model provider selected. Open Model settings to connect one."
-      : activeProvider.requires_key && !activeProvider.has_key
+      : activeProvider.needs_key && !activeProvider.has_key
         ? `${activeProvider.label} requires an API key in Model settings`
-        : !selectedModel.trim() && !activeProvider.model.trim()
+        : !selectedModel.trim() && !activeProvModel
           ? `Select or enter a model for ${activeProvider.label}`
           : draft.trim().length === 0
             ? "Type an engineering instruction or question"
@@ -348,11 +349,6 @@ export function ConversationPanel({
         {messages.length === 0 && !streaming.active ? (
           <EmptyState
             title={providerReady ? "Ready for engineering instructions" : "Connect a model provider to start"}
-            body={
-              providerReady
-                ? "Ask about the schematic, inspect nets, run ERC/DRC checks, compare components, or request a PCB placement/routing proposal."
-                : "Configure a native model provider (NVIDIA NIM, Anthropic, OpenAI, Gemini, Ollama, etc.) in Model settings."
-            }
             action={
               !providerReady && onOpenModelSettings ? (
                 <button type="button" className="primary" onClick={onOpenModelSettings}>
@@ -360,7 +356,11 @@ export function ConversationPanel({
                 </button>
               ) : undefined
             }
-          />
+          >
+            {providerReady
+              ? "Ask about the schematic, inspect nets, run ERC/DRC checks, compare components, or request a PCB placement/routing proposal."
+              : "Configure a native model provider (NVIDIA NIM, Anthropic, OpenAI, Gemini, Ollama, etc.) in Model settings."}
+          </EmptyState>
         ) : (
           messages.map((m) => (
             <article

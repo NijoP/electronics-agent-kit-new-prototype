@@ -256,7 +256,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           if (prev && provs.some((p) => p.id === prev)) return prev;
           const def = provs.find((p) => p.is_default) ?? provs[0];
           if (def) {
-            setSelectedModel((m) => m || def.model);
+            setSelectedModel((m) => m || def.model || "");
             return def.id;
           }
           return prev;
@@ -291,7 +291,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           ...prev.slice(-99),
           {
             ts_ms: Date.now(),
-            source: "chat",
+            source: "weft",
             actor,
             kind,
             summary,
