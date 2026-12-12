@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 14;
 
 pub type Id = String;
 
@@ -106,6 +106,10 @@ pub struct Project {
     /// source, owner and timestamp. Omitted from the file when nothing is recorded.
     #[serde(default, skip_serializing_if = "RequirementSet::is_empty")]
     pub requirement_set: RequirementSet,
+    /// A person's decision per BOM line with the snapshot of the line it covers (schema v14,
+    /// ADR-0063), sorted by line. Omitted from the file when none is recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bom_approvals: Vec<crate::bom_approval::BomApproval>,
     /// Project-local copy of every component definition used (self-contained project).
     #[serde(default)]
     pub library: BTreeMap<String, ComponentDef>,
@@ -1446,6 +1450,7 @@ impl Project {
             revision: 0,
             requirements: vec![],
             requirement_set: RequirementSet::default(),
+            bom_approvals: vec![],
             library: BTreeMap::new(),
             schematic: Schematic {
                 sheets,

@@ -273,6 +273,8 @@ pub fn check(p: &Project) -> Vec<String> {
     e.extend(engineering_inputs(c));
     // Schema-v9 requirement record (ADR-0057): status rules, catalogue keys, references.
     e.extend(p.requirement_set.problems());
+    // Schema-v14 BOM approvals (ADR-0063).
+    e.extend(crate::bom_approval::problems(&p.bom_approvals));
     e
 }
 

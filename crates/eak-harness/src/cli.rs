@@ -34,6 +34,8 @@ COMMANDS:
                                 status, value, source, owner, ...); a different value
                                 is recorded beside the old one as a conflict
   requirement classify <REV>    run the domain classifier (ClassifyDomain)
+  bom approvals                 decision state of every BOM line (a person records
+                                decisions in EAK: RecordBomApproval)
   call <TOOL> [ARGS_JSON|-]     invoke any tool with a JSON object of arguments
   exec <REV> <COMMAND_JSON|->   execute one typed command ({\"type\":\"PlaceSymbol\",...}) at revision REV
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
@@ -187,6 +189,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
         "proposals" => ("proposal_list".into(), json!({})),
         "info" => ("project_info".into(), json!({})),
         "requirements" => ("get_requirements".into(), json!({})),
+        "bom" => match a(1).as_deref() {
+            Some("approvals") => ("get_bom_approvals".into(), json!({})),
+            _ => return usage("bom approvals"),
+        },
         "requirement" => {
             let rev = a(2).and_then(|s| s.parse::<u64>().ok());
             match (a(1).as_deref(), rev) {

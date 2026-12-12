@@ -13,12 +13,15 @@
 //! * `requirements` – the structured requirement record, its catalogue and the completeness and
 //!   blocking evaluator (schema v9, ADR-0057); conflicting values and the domain classification
 //!   entries (schema v11, ADR-0060).
+//! * `bom_approval` – a person's structured decision per BOM line, with the snapshot it covers
+//!   (schema v14, ADR-0063).
 //! * `integrity`– structural validation of a whole project (dangling references etc.).
 //! * `migrate`  – schema version handling; unknown/newer schemas fail safely.
 //! * `builtin`  – the built-in, provenance-tagged starter component library.
 //! * `units`    – typed physical quantities (from the earlier EAK prototype; not IR fields).
 //! * `datasheet` – datasheet-aware values, supplier refs, fact labels (not IR fields; ADR-0024).
 
+pub mod bom_approval;
 pub mod builtin;
 pub mod datasheet;
 pub mod geom;
