@@ -1409,7 +1409,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 110] = [
+pub const IPC_COMMANDS: [&str; 111] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1452,6 +1452,7 @@ pub const IPC_COMMANDS: [&str; 110] = [
     "fabricator_prepare",
     "footprint_verify",
     "pin_pad_verify",
+    "library_query",
     "component_save",
     "library_components",
     "domain_classification",
@@ -2004,6 +2005,7 @@ pub fn run() {
             parts::cmd::fabricator_prepare,
             parts::cmd::footprint_verify,
             parts::cmd::pin_pad_verify,
+            parts::cmd::library_query,
             parts::cmd::component_save,
             workspace::cmd::open_projects,
             workspace::cmd::switch_project,
