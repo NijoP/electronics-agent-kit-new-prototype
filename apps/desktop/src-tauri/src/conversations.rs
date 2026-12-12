@@ -296,7 +296,7 @@ pub fn send_message_with_provider(
             conversation_id,
             project_id.clone(),
             project_name,
-            project_dir,
+            project_dir.clone(),
         );
     }
     if provider_id.is_some() || model.is_some() {

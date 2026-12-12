@@ -91,9 +91,9 @@
 .ag-chat-tools li { display: inline-flex; align-items: center; gap: var(--s-half); padding: 2px 6px; border: var(--border) solid var(--hairline); border-radius: var(--r-1); font-size: var(--fs-xs); }
 .ag-timeline { display: grid; gap: var(--s-half); }
 .ag-plan-steps { display: grid; gap: 3px; margin: var(--s-half) 0; padding: var(--s-half) var(--s-1); border-left: 2px solid var(--line-strong); font-size: var(--fs-xs); }
-.ag-plan-step { display: flex; align-items: center; gap: var(--s-half); color: var(--fg-muted); }
+.ag-plan-step { display: flex; align-items: center; gap: var(--s-half); color: var(--fg-dim); }
 .ag-plan-step-running { color: var(--fg); font-weight: 500; }
-.ag-plan-step-completed { color: var(--fg-muted); }
+.ag-plan-step-completed { color: var(--fg-dim); }
 .ag-plan-step-failed { color: var(--err); }
 .ag-steps-group { margin-top: var(--s-half); font-size: var(--fs-xs); }
 .ag-steps-group > summary { cursor: pointer; user-select: none; padding: 2px 0; }
