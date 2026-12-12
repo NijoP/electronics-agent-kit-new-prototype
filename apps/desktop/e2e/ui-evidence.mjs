@@ -11,6 +11,7 @@
 // Usage and step reference: docs/qa/UI_EVIDENCE.md. Configuration is by environment variable.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -60,6 +61,7 @@ await new Promise((r) => setTimeout(r, 1500));
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", env: childEnv }).trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
+let mockServer = null;
 let browser;
 let shotN = 0;
 
@@ -509,6 +511,106 @@ const handlers = {
     if (r.components_created !== 1) throw new Error(`expected 1 imported symbol, got ${r.components_created} (rejected: ${r.rejected.join("; ")})`);
     return `SETUP (IPC kicad_import_commit: ${s.file}.kicad_sym, licence ${s.licence}, ${r.component_ids.join(", ")}; not a UI action)`;
   },
+  async "fixture-mock-provider"(s) {
+    if (mockServer) {
+      await new Promise((r) => mockServer.close(r));
+      mockServer = null;
+    }
+    mockServer = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url?.endsWith("/models")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "eak-test-model", object: "model" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url?.endsWith("/chat/completions")) {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const parsed = JSON.parse(body || "{}");
+          const msgs = parsed.messages ?? [];
+          const last = msgs[msgs.length - 1] ?? {};
+          let reply;
+          if (last.role === "tool") {
+            const hadSummary = msgs.some((m) => m.role === "assistant" && m.tool_calls?.some((t) => t.function?.name === "get_design_summary"));
+            const hadSet = msgs.some((m) => m.role === "assistant" && m.tool_calls?.some((t) => t.function?.name === "SetProjectName"));
+            if (hadSummary && !hadSet) {
+              reply = {
+                id: "cmpl_2",
+                choices: [{
+                  index: 0,
+                  finish_reason: "tool_calls",
+                  message: {
+                    role: "assistant",
+                    content: "Proposing project rename.",
+                    tool_calls: [{ id: "call_set", type: "function", function: { name: "SetProjectName", arguments: JSON.stringify({ name: "M3 Updated Board" }) } }],
+                  },
+                }],
+              };
+            } else {
+              reply = {
+                id: "cmpl_3",
+                choices: [{
+                  index: 0,
+                  finish_reason: "stop",
+                  message: { role: "assistant", content: "I inspected the design summary and proposed renaming the project to M3 Updated Board." },
+                }],
+              };
+            }
+          } else if (String(last.content ?? "").toLowerCase().includes("rename")) {
+            reply = {
+              id: "cmpl_1",
+              choices: [{
+                index: 0,
+                finish_reason: "tool_calls",
+                message: {
+                  role: "assistant",
+                  content: "Inspecting project first.",
+                  tool_calls: [{ id: "call_sum", type: "function", function: { name: "get_design_summary", arguments: "{}" } }],
+                },
+              }],
+            };
+          } else {
+            reply = {
+              id: "cmpl_followup",
+              choices: [{
+                index: 0,
+                finish_reason: "stop",
+                message: { role: "assistant", content: "Confirmed: the conversation context and updated project state are active." },
+              }],
+            };
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(reply));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((r) => mockServer.listen(0, "127.0.0.1", r));
+    const port = mockServer.address().port;
+    const baseUrl = `http://127.0.0.1:${port}/v1`;
+    await ipc("model_save_provider", {
+      input: {
+        id: s.id ?? "e2e_mock",
+        label: s.label ?? "Test OpenAI Server",
+        provider: "custom_openai",
+        base_url: baseUrl,
+        model: "eak-test-model",
+        api_key: null,
+        key_required: false,
+        extra_headers: [],
+      },
+    });
+    await ipc("model_set_default", { id: s.id ?? "e2e_mock" });
+    return `SETUP (deterministic OpenAI-compatible mock server at ${baseUrl}; not a UI action)`;
+  },
+  async reload(s) {
+    await browser.execute(() => window.location.reload());
+    await sleep(800);
+    if (s.expect) await waitRect(s.expect, s.expectText, s.timeout ?? 30000);
+    return `reloaded window${s.expect ? `; then visible: ${s.expect}` : ""}`;
+  },
   // XTest typing of `value` (with `{UI_OUT}` replaced by this run's output folder): into
   // `selector` after clicking it, or without one into the focused field.
   async type(s) {
@@ -739,6 +841,9 @@ try {
 } finally {
   try {
     await browser?.deleteSession();
+  } catch {}
+  try {
+    if (mockServer) await new Promise((r) => mockServer.close(r));
   } catch {}
   driver.kill();
 }

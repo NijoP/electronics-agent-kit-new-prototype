@@ -52,6 +52,52 @@ pub enum Unavailable {
     Other(String),
 }
 
+/// Whether an agent integration is an in-process EAK native model provider or an external CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeKind {
+    NativeProvider,
+    ExternalCli,
+}
+
+/// Unified capability contract (ADR-0054 / agent orchestration).
+/// Honest capability flags: EAK never fakes a capability a runtime does not support.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeCapabilities {
+    pub kind: RuntimeKind,
+    pub installed: bool,
+    pub authenticated: Option<bool>,
+    pub can_launch: bool,
+    pub can_send_message: bool,
+    pub can_stream: bool,
+    pub can_stop: bool,
+    pub can_interrupt: bool,
+    pub can_resume: bool,
+    pub can_discover_model: bool,
+    pub can_access_mcp: bool,
+    pub permissions: String,
+}
+
+impl RuntimeCapabilities {
+    pub fn native_provider(authenticated: bool, has_model: bool, mode: &str) -> Self {
+        let ready = authenticated && has_model;
+        Self {
+            kind: RuntimeKind::NativeProvider,
+            installed: true,
+            authenticated: Some(authenticated),
+            can_launch: ready,
+            can_send_message: ready,
+            can_stream: ready,
+            can_stop: true,
+            can_interrupt: true,
+            can_resume: true,
+            can_discover_model: authenticated,
+            can_access_mcp: false,
+            permissions: mode.to_string(),
+        }
+    }
+}
+
 /// One row of Settings › AI tools.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolStatus {
@@ -77,6 +123,7 @@ pub struct ToolStatus {
     pub can_connect: bool,
     pub can_login: bool,
     pub surfaces: Vec<Surface>,
+    pub capabilities: RuntimeCapabilities,
 }
 
 /// How a tool reports its sign-in.
@@ -215,6 +262,20 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
         can_connect: tool.connect_scope().is_some(),
         can_login: tool.login_args().is_some(),
         surfaces: tool.surfaces(),
+        capabilities: RuntimeCapabilities {
+            kind: RuntimeKind::ExternalCli,
+            installed: false,
+            authenticated: None,
+            can_launch: false,
+            can_send_message: false,
+            can_stream: tool.surfaces().contains(&Surface::Headless),
+            can_stop: false,
+            can_interrupt: false,
+            can_resume: false,
+            can_discover_model: false,
+            can_access_mcp: false,
+            permissions: "propose_only".into(),
+        },
     };
     let Some(bin) = loc.find(tool.program()) else {
         st.reason = Some(Unavailable::MissingBinary);
@@ -222,6 +283,8 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
         return st;
     };
     st.binary = Some(bin.display().to_string());
+    st.capabilities.installed = true;
+    st.capabilities.can_stop = true;
     match probe::run(&bin, &["--version"], None, probe::PROBE_TIMEOUT) {
         Ok(o) => {
             st.version = probe::parse_version(&o.stdout).or_else(|| probe::parse_version(&o.stderr))
@@ -238,11 +301,14 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
         st.reason = Some(Unavailable::NotSignedIn);
     }
     st.available = st.signed_in != Some(false);
+    st.capabilities.authenticated = st.signed_in;
+    st.capabilities.can_launch = st.available;
     match project {
         Some(p) => {
             let r = tool.registration(&bin, p);
             st.connected = r.connected;
             st.connection_detail = r.detail;
+            st.capabilities.can_access_mcp = r.connected == Some(true);
         }
         None => st.connection_detail = Some("open a project to connect it".into()),
     }

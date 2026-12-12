@@ -29,7 +29,7 @@ pub mod tools;
 
 pub use agent::{
     ActionRecord, Agent, AgentConfig, AgentEvent, AgentMode, AgentOutcome, AgentRun,
-    ApprovalRequest, Approver, DenyAll, PlannedStep,
+    AgentStreamEvent, ApprovalRequest, Approver, DenyAll, PlannedStep,
 };
 pub use message::{
     CancelToken, ChatMessage, ChatRequest, ChatResponse, StreamEvent, ToolCall, ToolSpec,

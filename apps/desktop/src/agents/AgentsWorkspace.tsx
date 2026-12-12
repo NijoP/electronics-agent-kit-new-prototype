@@ -8,9 +8,11 @@
 // IPC, a verdict on the WEFT bus, and Apply inside EAK's proposal review. A capability that does not
 // exist yet (send a message to a session, interrupt, resume, create a task) is said to be
 // unavailable, with the reason; nothing here is simulated. It polls files while shown, never a model.
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { EmptyState, Pill } from "../design/ui";
+import type { AiProposal, AiStep, ProviderView } from "../types";
 import {
   connectBlocker,
   connectedText,
@@ -28,6 +30,7 @@ import {
 import { actorName, type ActivityItem, type EngineerRequest, type WeftConflict } from "../shell/activity";
 import { ProposalReviewDialog } from "../shell/ProposalReviewDialog";
 import {
+  CHAT,
   clock,
   CONTRACT_GAPS,
   delivery,
@@ -51,6 +54,15 @@ import {
   type NeedsYou,
   type Selection,
 } from "./agentsModel";
+import { ConversationPanel, TASK_TONE_MAP, type StreamingState } from "./ConversationPanel";
+import type {
+  AgentMode,
+  ChatEventPayload,
+  Conversation,
+  ConversationSummary,
+  OrchestratedTask,
+  RuntimeCapabilityEntry,
+} from "./chatTypes";
 import type { WeftMessageView, WeftView } from "./weft";
 import "./agents.css";
 
@@ -97,7 +109,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [toolsError, setToolsError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
   const [probed, setProbed] = useState(false);
-  const [sel, setSel] = useState<Selection>(OVERVIEW);
+  const [sel, setSel] = useState<Selection>(CHAT);
   const [filter, setFilter] = useState("");
   const [thisProject, setThisProject] = useState(true);
   const [activityOpen, setActivityOpen] = useState(true);
@@ -108,6 +120,37 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [surface, setSurface] = useState<Surface>("terminal");
   const [prompt, setPrompt] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
+
+  // Conversational orchestration state
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConv, setActiveConv] = useState<Conversation | null>(null);
+  const [convSearch, setConvSearch] = useState("");
+  const [convProjectOnly, setConvProjectOnly] = useState(true);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ProviderView[]>([]);
+  const [capabilities, setCapabilities] = useState<RuntimeCapabilityEntry[]>([]);
+  const [selectedProviderId, setSelectedProviderId] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedLeadAgent, setSelectedLeadAgent] = useState("lead");
+  const [selectedMode, setSelectedMode] = useState<AgentMode>("manual");
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [proposalsById, setProposalsById] = useState<Record<number, AiProposal>>({});
+  const [stepStates, setStepStates] = useState<
+    Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>
+  >({});
+  const [busyStepId, setBusyStepId] = useState<number | null>(null);
+  const [chatEvents, setChatEvents] = useState<ActivityItem[]>([]);
+  const [streaming, setStreaming] = useState<StreamingState>({
+    active: false,
+    text: "",
+    thinking: "",
+    activeTools: [],
+    tasks: [],
+    domain: null,
+  });
+  const [selectedOrchTask, setSelectedOrchTask] = useState<OrchestratedTask | null>(null);
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -179,9 +222,146 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   }, []);
 
+  const loadConversations = useCallback(async () => {
+    try {
+      const list = await api.chatListConversations(
+        convProjectOnly && projectId ? projectId : null,
+        convSearch.trim() || undefined,
+      );
+      setConversations(Array.isArray(list) ? list : []);
+      if (sel.kind === "conversation" && sel.id === null && Array.isArray(list) && list.length > 0) {
+        try {
+          const full = await api.chatGetConversation(list[0].id);
+          setActiveConv(full);
+          setSel({ kind: "conversation", id: full.summary.id });
+          if (full.summary.provider_id) setSelectedProviderId(full.summary.provider_id);
+          if (full.summary.model) setSelectedModel(full.summary.model);
+          setSelectedLeadAgent(full.summary.lead_agent || "lead");
+          setSelectedMode(full.summary.agent_mode || "manual");
+        } catch {
+          // Keep empty new conversation ready
+        }
+      }
+    } catch {
+      // Conversational IPC may be unmocked in legacy tests
+    }
+  }, [convProjectOnly, convSearch, projectId, sel]);
+
+  const loadProvidersAndCaps = useCallback(async () => {
+    try {
+      const provs = await api.modelProviders();
+      if (Array.isArray(provs)) {
+        setProviders(provs);
+        setSelectedProviderId((prev) => {
+          if (prev && provs.some((p) => p.id === prev)) return prev;
+          const def = provs.find((p) => p.is_default) ?? provs[0];
+          if (def) {
+            setSelectedModel((m) => m || def.model);
+            return def.id;
+          }
+          return prev;
+        });
+      }
+    } catch {
+      // Ignore if unavailable
+    }
+    try {
+      const caps = await api.chatRuntimeCapabilities();
+      if (Array.isArray(caps)) setCapabilities(caps);
+    } catch {
+      // Ignore if unavailable
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
-    await Promise.all([loadProject(), loadSessions()]);
-  }, [loadProject, loadSessions]);
+    await Promise.all([loadProject(), loadSessions(), loadConversations(), loadProvidersAndCaps()]);
+  }, [loadProject, loadSessions, loadConversations, loadProvidersAndCaps]);
+
+  // Listen to real-time streaming and orchestration events from eak://chat-event
+  useEffect(() => {
+    if (!active) return undefined;
+    let unlisten: (() => void) | undefined;
+    void listen<ChatEventPayload>("eak://chat-event", (ev) => {
+      const p = ev.payload;
+      if (!p) return;
+      if (projectId && p.project_id && p.project_id !== projectId) return;
+      const k = p.event;
+      const pushActivity = (kind: string, summary: string, actor = "agent:lead") => {
+        setChatEvents((prev) => [
+          ...prev.slice(-99),
+          {
+            ts_ms: Date.now(),
+            source: "chat",
+            actor,
+            kind,
+            summary,
+            revision_before: null,
+            revision_after: null,
+            op_id: null,
+            proposal_id: null,
+            task_id: null,
+            objects: [],
+            errors: null,
+            warnings: null,
+          },
+        ]);
+      };
+      if (k.type === "run_started") {
+        setStreaming({ active: true, text: "", thinking: "", activeTools: [], tasks: k.tasks, domain: k.domain });
+        pushActivity("run_started", `Orchestrating (${k.domain}): ${k.tasks.length} task(s)`);
+      } else if (k.type === "task_updated") {
+        setStreaming((s) => ({
+          ...s,
+          tasks: s.tasks.some((t) => t.id === k.task.id)
+            ? s.tasks.map((t) => (t.id === k.task.id ? k.task : t))
+            : [...s.tasks, k.task],
+        }));
+      } else if (k.type === "text_delta") {
+        setStreaming((s) => ({ ...s, text: s.text + k.text }));
+      } else if (k.type === "thinking_delta") {
+        setStreaming((s) => ({ ...s, thinking: s.thinking + k.text }));
+      } else if (k.type === "tool_call_started") {
+        setStreaming((s) => ({
+          ...s,
+          activeTools: [...s.activeTools, { id: k.id, name: k.name, status: "running" }],
+        }));
+        pushActivity("tool_call", `Running ${k.name}`);
+      } else if (k.type === "tool_executed") {
+        setStreaming((s) => ({
+          ...s,
+          activeTools: s.activeTools.map((t) =>
+            t.id === k.call_id ? { ...t, status: k.is_error ? "error" : "done" } : t,
+          ),
+        }));
+      } else if (k.type === "proposal_created") {
+        setProposalsById((prev) => ({ ...prev, [k.proposal.id]: k.proposal }));
+        pushActivity("proposal", `Proposed ${k.proposal.steps.length} step(s) (#${k.proposal.id})`);
+      } else if (k.type === "run_completed") {
+        setStreaming((s) => ({ ...s, active: false }));
+        setActiveConv(k.conversation);
+        setChatError(null);
+        void loadConversations();
+      } else if (k.type === "run_cancelled") {
+        setStreaming((s) => ({ ...s, active: false }));
+        setActiveConv(k.conversation);
+        pushActivity("cancelled", "Generation stopped by user");
+        void loadConversations();
+      } else if (k.type === "run_failed") {
+        setStreaming((s) => ({ ...s, active: false }));
+        setActiveConv(k.conversation);
+        setChatError(k.error);
+        pushActivity("error", k.error);
+        void loadConversations();
+      }
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [active, projectId, loadConversations]);
 
   // Re-read while shown; nothing runs while another workspace is shown.
   useEffect(() => {
@@ -368,8 +548,246 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
 
   const taskRow = (id: string, title: string, extra: ReactNode) => <li key={id}>{row({ kind: "task", id }, <><span>{title}</span>{extra}</>, `Task ${title}`)}</li>;
 
+  // ---- Conversational orchestration handlers -----------------------------------------------
+  const openConversation = async (id: string) => {
+    setChatError(null);
+    setSelectedOrchTask(null);
+    try {
+      const conv = await api.chatGetConversation(id);
+      setActiveConv(conv);
+      setSel({ kind: "conversation", id: conv.summary.id });
+      if (conv.summary.provider_id) setSelectedProviderId(conv.summary.provider_id);
+      if (conv.summary.model) setSelectedModel(conv.summary.model);
+      setSelectedLeadAgent(conv.summary.lead_agent || "lead");
+      setSelectedMode(conv.summary.agent_mode || "manual");
+    } catch (e) {
+      setChatError(message(e));
+    }
+  };
+
+  const handleNewConversation = async () => {
+    setChatError(null);
+    setSelectedOrchTask(null);
+    try {
+      const conv = await api.chatCreateConversation(
+        null,
+        selectedProviderId || null,
+        selectedModel.trim() || null,
+      );
+      setActiveConv(conv);
+      setSel({ kind: "conversation", id: conv.summary.id });
+      await loadConversations();
+    } catch (e) {
+      setChatError(message(e));
+    }
+  };
+
+  const handleSendChat = async (text: string) => {
+    setChatError(null);
+    setSelectedOrchTask(null);
+    let convId = activeConv?.summary.id ?? (sel.kind === "conversation" ? sel.id : null);
+    try {
+      if (!convId) {
+        const created = await api.chatCreateConversation(
+          null,
+          selectedProviderId || null,
+          selectedModel.trim() || null,
+        );
+        convId = created.summary.id;
+        setActiveConv(created);
+        setSel({ kind: "conversation", id: convId });
+      }
+      setStreaming({ active: true, text: "", thinking: "", activeTools: [], tasks: [], domain: null });
+      const res = await api.chatSendMessage(
+        convId,
+        text,
+        selectedProviderId || null,
+        selectedModel.trim() || null,
+        selectedMode,
+      );
+      setActiveConv(res.conversation);
+      if (res.proposal) {
+        const prop = res.proposal;
+        setProposalsById((prev) => ({ ...prev, [prop.id]: prop }));
+      }
+      setStreaming((s) => ({ ...s, active: false }));
+      await loadConversations();
+      await loadProject();
+    } catch (e) {
+      setStreaming((s) => ({ ...s, active: false }));
+      setChatError(message(e));
+    }
+  };
+
+  const handleStopChat = async () => {
+    const convId = activeConv?.summary.id;
+    if (!convId) return;
+    try {
+      await api.chatStopGeneration(convId);
+    } catch (e) {
+      setChatError(message(e));
+    }
+  };
+
+  const handleRetryChat = async () => {
+    const msgs = activeConv?.messages ?? [];
+    const lastUser = [...msgs].reverse().find((m) => m.role === "user");
+    if (lastUser) await handleSendChat(lastUser.text);
+  };
+
+  const handleSelectProvider = async (pid: string) => {
+    setSelectedProviderId(pid);
+    const p = providers.find((x) => x.id === pid);
+    const nextModel = p?.model ?? "";
+    setSelectedModel(nextModel);
+    if (activeConv) {
+      try {
+        const sum = await api.chatSetModel(activeConv.summary.id, pid || null, nextModel || null);
+        setActiveConv((c) => (c ? { ...c, summary: sum } : c));
+        await loadConversations();
+      } catch (e) {
+        setChatError(message(e));
+      }
+    }
+  };
+
+  const handleSelectModel = async (m: string) => {
+    setSelectedModel(m);
+    if (activeConv) {
+      try {
+        const sum = await api.chatSetModel(activeConv.summary.id, selectedProviderId || null, m.trim() || null);
+        setActiveConv((c) => (c ? { ...c, summary: sum } : c));
+      } catch {
+        // Ignore transient typing error
+      }
+    }
+  };
+
+  const handleSelectLeadAgent = async (role: string) => {
+    setSelectedLeadAgent(role);
+    if (activeConv) {
+      try {
+        const sum = await api.chatSetLeadAgent(activeConv.summary.id, role);
+        setActiveConv((c) => (c ? { ...c, summary: sum } : c));
+      } catch (e) {
+        setChatError(message(e));
+      }
+    }
+  };
+
+  const handleSelectMode = async (mode: AgentMode) => {
+    setSelectedMode(mode);
+    if (activeConv) {
+      try {
+        const sum = await api.chatSetMode(activeConv.summary.id, mode);
+        setActiveConv((c) => (c ? { ...c, summary: sum } : c));
+      } catch (e) {
+        setChatError(message(e));
+      }
+    }
+  };
+
+  const handleAcceptStep = async (step: AiStep) => {
+    setBusyStepId(step.id);
+    try {
+      const resp = await api.aiAccept(step.id);
+      if (resp.accepted) {
+        setStepStates((prev) => ({
+          ...prev,
+          [step.id]: {
+            status: "applied",
+            opId: resp.op_id,
+            message: `Applied → revision ${resp.revision_after}`,
+          },
+        }));
+        setNotice({ ok: true, text: `Applied step ${step.id} → revision ${resp.revision_after}` });
+        await loadProject();
+      } else {
+        setStepStates((prev) => ({
+          ...prev,
+          [step.id]: {
+            status: "error",
+            message: resp.error ? `${resp.error.code}: ${JSON.stringify(resp.error.message)}` : "Rejected by engine",
+          },
+        }));
+      }
+    } catch (e) {
+      setStepStates((prev) => ({
+        ...prev,
+        [step.id]: { status: "error", message: message(e) },
+      }));
+    } finally {
+      setBusyStepId(null);
+    }
+  };
+
+  const handleRejectStep = async (step: AiStep) => {
+    setBusyStepId(step.id);
+    try {
+      await api.aiReject(step.id);
+      setStepStates((prev) => ({
+        ...prev,
+        [step.id]: { status: "rejected", message: "Discarded; project unchanged" },
+      }));
+    } catch (e) {
+      setChatError(message(e));
+    } finally {
+      setBusyStepId(null);
+    }
+  };
+
+  const handleRollbackStep = async (stepId: number, opId: string) => {
+    setBusyStepId(stepId);
+    try {
+      const resp = await api.aiRollback(opId);
+      if (resp.accepted) {
+        setStepStates((prev) => ({
+          ...prev,
+          [stepId]: { status: "rejected", message: `Rolled back → revision ${resp.revision_after}` },
+        }));
+        setNotice({ ok: true, text: `Rolled back step ${stepId} → revision ${resp.revision_after}` });
+        await loadProject();
+      }
+    } catch (e) {
+      setChatError(message(e));
+    } finally {
+      setBusyStepId(null);
+    }
+  };
+
   // ---- Work surface ------------------------------------------------------------------------
   const surfaceFor = (): ReactNode => {
+    if (sel.kind === "conversation") {
+      return (
+        <ConversationPanel
+          conversation={activeConv}
+          projectName={projectName}
+          projectRevision={revision}
+          providers={providers}
+          selectedProviderId={selectedProviderId}
+          selectedModel={selectedModel}
+          selectedLeadAgent={selectedLeadAgent}
+          selectedMode={selectedMode}
+          streaming={streaming}
+          error={chatError}
+          proposalsById={proposalsById}
+          stepStates={stepStates}
+          busyStepId={busyStepId}
+          onSelectProvider={(pid) => void handleSelectProvider(pid)}
+          onSelectModel={(m) => void handleSelectModel(m)}
+          onSelectLeadAgent={(r) => void handleSelectLeadAgent(r)}
+          onSelectMode={(m) => void handleSelectMode(m)}
+          onOpenModelSettings={openModelSettings}
+          onSend={handleSendChat}
+          onStop={handleStopChat}
+          onRetry={handleRetryChat}
+          onAcceptStep={handleAcceptStep}
+          onRejectStep={handleRejectStep}
+          onRollbackStep={handleRollbackStep}
+          onNewConversation={handleNewConversation}
+        />
+      );
+    }
     if (sel.kind === "overview") {
       return (
         <>
@@ -668,6 +1086,87 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
 
   // ---- Inspector ---------------------------------------------------------------------------
   const inspectorFor = (): ReactNode => {
+    if (sel.kind === "conversation") {
+      const activeProv = providers.find((p) => p.id === selectedProviderId) ?? null;
+      const latestRun = activeConv?.runs.length ? activeConv.runs[activeConv.runs.length - 1] : null;
+      const displayTasks = streaming.active && streaming.tasks.length > 0 ? streaming.tasks : (latestRun?.tasks ?? []);
+      const pendingPropCount = Object.values(proposalsById).reduce(
+        (acc, p) => acc + p.steps.filter((st) => (stepStates[st.id]?.status ?? "pending") === "pending").length,
+        0,
+      );
+      return (
+        <>
+          <h3>Execution</h3>
+          <Facts
+            rows={[
+              ["Project", projectName ? `${projectName} (r${revision ?? 0})` : "None open"],
+              ["Provider", activeProv ? `${activeProv.label} (${activeProv.status.state})` : "None configured"],
+              ["Model", selectedModel || activeProv?.model || "—"],
+              ["Lead agent", selectedLeadAgent],
+              ["Mode", selectedMode],
+              ["Pending approvals", String(pendingPropCount + queue.length)],
+              ["Conflicts", String(conflicts.length)],
+            ]}
+          />
+          <h3>Task graph</h3>
+          {displayTasks.length === 0 ? (
+            <p className="muted">No orchestrated tasks in this conversation yet.</p>
+          ) : (
+            <ul className="ag-list" aria-label="Orchestrated task graph">
+              {displayTasks.map((t) => (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    className={selectedOrchTask?.id === t.id ? "ag-row on" : "ag-row"}
+                    onClick={() => setSelectedOrchTask(t)}
+                    title={`${t.role} · write scope: ${t.write_scope}`}
+                  >
+                    <span>{t.title}</span>
+                    <Pill tone={TASK_TONE_MAP[t.status]}>{t.status}</Pill>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {selectedOrchTask && (
+            <div className="ag-block">
+              <h3>Task detail</h3>
+              <Facts
+                rows={[
+                  ["ID", selectedOrchTask.id],
+                  ["Role", selectedOrchTask.role],
+                  ["Write scope", selectedOrchTask.write_scope],
+                  ["Depends on", selectedOrchTask.depends_on.length ? selectedOrchTask.depends_on.join(", ") : "—"],
+                  ["Revision", selectedOrchTask.revision_before != null ? `r${selectedOrchTask.revision_before}` : "—"],
+                  ["Status", selectedOrchTask.status],
+                ]}
+              />
+              {selectedOrchTask.error && <p className="ag-notice bad">{selectedOrchTask.error}</p>}
+            </div>
+          )}
+          <h3>Runtimes &amp; capabilities</h3>
+          {capabilities.length === 0 ? (
+            <p className="muted">No runtimes probed yet.</p>
+          ) : (
+            <ul className="ag-list" aria-label="Runtime capabilities">
+              {capabilities.map((c) => (
+                <li key={c.id} className="ag-cap-row">
+                  <div className="ag-cap-head">
+                    <span>{c.label}</span>
+                    <span className="muted">{c.status_text}</span>
+                  </div>
+                  <div className="muted ag-cap-flags">
+                    {c.kind === "native_provider"
+                      ? `stream:${c.capabilities.can_stream ? "yes" : "no"} · multi-turn:${c.capabilities.can_send_message ? "yes" : "no"} · stop:${c.capabilities.can_stop ? "yes" : "no"}`
+                      : `installed:${c.capabilities.installed ? "yes" : "no"} · mcp:${c.capabilities.can_access_mcp ? "yes" : "no"} · send:no`}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      );
+    }
     if (sel.kind === "agent") {
       const a = weft?.agents.find((x) => x.card.id === sel.id);
       if (!a) return <p className="muted">No registration to inspect.</p>;
@@ -788,7 +1287,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     if (sel.kind === "session") return !!selSession?.weft_id && it.actor === selSession.weft_id;
     return true;
   };
-  const shownActivity = activity.filter(activityFilter).slice(-200);
+  const shownActivity = [...activity, ...chatEvents]
+    .sort((a, b) => a.ts_ms - b.ts_ms)
+    .filter(activityFilter)
+    .slice(-200);
 
   return (
     <div className="agents-ws" role="region" aria-label="Agents workspace" onKeyDown={onKey}>
@@ -826,6 +1328,137 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       )}
       <div className="ag-body">
         <nav className="ag-roster" aria-label="Roster">
+          <section aria-label="Conversations">
+            <div className="ag-conv-head">
+              <h3>
+                Conversations <span className="count">{conversations.length}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => void handleNewConversation()}
+                disabled={streaming.active}
+                title="Start a new persistent conversation"
+              >
+                + New
+              </button>
+            </div>
+            <input
+              type="search"
+              className="ag-filter"
+              aria-label="Search conversations"
+              placeholder="Search conversations…"
+              value={convSearch}
+              onChange={(e) => setConvSearch(e.target.value)}
+            />
+            <label className="inline ag-toggle">
+              <input
+                type="checkbox"
+                checked={convProjectOnly}
+                onChange={(e) => setConvProjectOnly(e.target.checked)}
+              />{" "}
+              This project only
+            </label>
+            {conversations.length === 0 ? (
+              <p className="muted">No saved conversations yet.</p>
+            ) : (
+              <ul className="ag-list">
+                {conversations.map((c) => {
+                  const isSel = sel.kind === "conversation" && sel.id === c.id;
+                  return (
+                    <li key={c.id} className="ag-conv-item">
+                      {renamingId === c.id ? (
+                        <form
+                          className="ag-conv-rename"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const t = renameDraft.trim();
+                            if (!t) return;
+                            void api.chatRenameConversation(c.id, t).then(() => {
+                              setRenamingId(null);
+                              void loadConversations();
+                              if (activeConv?.summary.id === c.id) {
+                                setActiveConv((prev) =>
+                                  prev ? { ...prev, summary: { ...prev.summary, title: t } } : prev,
+                                );
+                              }
+                            });
+                          }}
+                        >
+                          <input
+                            type="text"
+                            aria-label="Rename conversation"
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            autoFocus
+                          />
+                          <button type="submit">Save</button>
+                          <button type="button" onClick={() => setRenamingId(null)}>
+                            Cancel
+                          </button>
+                        </form>
+                      ) : confirmDeleteId === c.id ? (
+                        <div className="ag-conv-confirm">
+                          <span>Delete?</span>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => {
+                              void api.chatDeleteConversation(c.id).then(() => {
+                                setConfirmDeleteId(null);
+                                if (activeConv?.summary.id === c.id) {
+                                  setActiveConv(null);
+                                  setSel(CHAT);
+                                }
+                                void loadConversations();
+                              });
+                            }}
+                          >
+                            Confirm
+                          </button>
+                          <button type="button" onClick={() => setConfirmDeleteId(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="ag-conv-row">
+                          <button
+                            type="button"
+                            className={isSel ? "ag-row on" : "ag-row"}
+                            aria-current={isSel ? "true" : undefined}
+                            onClick={() => void openConversation(c.id)}
+                          >
+                            <span>{c.title}</span>
+                            <span className="count">{c.message_count}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ag-icon-btn"
+                            title="Rename conversation"
+                            aria-label={`Rename ${c.title}`}
+                            onClick={() => {
+                              setRenamingId(c.id);
+                              setRenameDraft(c.title);
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="ag-icon-btn"
+                            title="Delete conversation"
+                            aria-label={`Delete ${c.title}`}
+                            onClick={() => setConfirmDeleteId(c.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
           <input ref={filterRef} type="search" className="ag-filter" aria-label="Filter agents, tasks and sessions" placeholder="Filter  (/)" value={filter} onChange={(e) => setFilter(e.target.value)} />
           {row(OVERVIEW, <span>Overview</span>, "Overview")}
           <section aria-label="Needs you">

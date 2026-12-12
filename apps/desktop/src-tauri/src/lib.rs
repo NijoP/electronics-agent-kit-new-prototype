@@ -16,6 +16,7 @@
 pub mod agents;
 pub mod ai;
 pub mod catalogue;
+pub mod conversations;
 pub mod eco;
 pub mod home;
 pub mod kicad;
@@ -1409,7 +1410,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 110] = [
+pub const IPC_COMMANDS: [&str; 121] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1520,6 +1521,17 @@ pub const IPC_COMMANDS: [&str; 110] = [
     "home_suggest_folder",
     "create_project_with_brief",
     "create_sample_project",
+    "chat_list_conversations",
+    "chat_create_conversation",
+    "chat_get_conversation",
+    "chat_rename_conversation",
+    "chat_delete_conversation",
+    "chat_set_model",
+    "chat_set_mode",
+    "chat_set_lead_agent",
+    "chat_send_message",
+    "chat_stop_generation",
+    "chat_runtime_capabilities",
 ];
 
 /// Tauri command wrappers: argument decoding only, no logic.
@@ -1899,6 +1911,20 @@ pub fn run() {
                     .ok()
                     .map(|d| d.join("agent-sessions")),
             ));
+            let conv_dir = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|d| d.join("conversations"));
+            match conversations::ChatState::system(conv_dir) {
+                Ok(c) => {
+                    app.manage(c);
+                }
+                Err(e) => {
+                    eprintln!("eak-desktop: conversation store unavailable: {e}");
+                    app.manage(conversations::ChatState::in_memory());
+                }
+            }
             // Non-secret Distributor connection status lives beside the model settings; the Distributor API
             // key and secret go to the OS credential store only.
             if let Ok(dir) = app.path().app_config_dir() {
@@ -2064,6 +2090,17 @@ pub fn run() {
             agents::cmd::agent_session_restart,
             agents::cmd::weft_state,
             agents::cmd::agent_session_index_error,
+            conversations::cmd::chat_list_conversations,
+            conversations::cmd::chat_create_conversation,
+            conversations::cmd::chat_get_conversation,
+            conversations::cmd::chat_rename_conversation,
+            conversations::cmd::chat_delete_conversation,
+            conversations::cmd::chat_set_model,
+            conversations::cmd::chat_set_mode,
+            conversations::cmd::chat_set_lead_agent,
+            conversations::cmd::chat_send_message,
+            conversations::cmd::chat_stop_generation,
+            conversations::cmd::chat_runtime_capabilities,
         ])
         .build(tauri::generate_context!())
         .expect("EAK desktop failed to start")

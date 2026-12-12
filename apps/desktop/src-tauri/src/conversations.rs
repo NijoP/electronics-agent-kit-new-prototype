@@ -1,0 +1,661 @@
+//! Conversational agent orchestration IPC (Phase 1-4).
+//!
+//! Connects the desktop Agents workspace to `eak_harness::conversation` (persistence,
+//! task planning, dependency/write-scope scheduling, restart reconciliation) and
+//! `eak_intelligence::Agent::run_streaming` (streaming multi-turn loop over EAK's typed tools).
+
+use crate::ai::{AiProposal, AiState, AGENT_NAME};
+use crate::agents::AgentsState;
+use crate::models::{ModelSettings, StatusState};
+use crate::Session;
+use eak_agents::{RuntimeCapabilities, RuntimeKind};
+use eak_core::Project;
+use eak_harness::conversation::{
+    classify_request_domain, plan_tasks, ready_task_indices, Conversation, ConversationMessage,
+    ConversationStore, ConversationSummary, MessageRole, OrchestratedTask, OrchestratedTaskStatus,
+    TaskRunRecord, TaskRunStatus, ToolCallRecord,
+};
+use eak_intelligence::{
+    Agent, AgentConfig, AgentEvent, AgentMode, AgentOutcome, AgentStreamEvent, CancelToken,
+    DenyAll, Provider, StreamEvent,
+};
+use eak_runtime::Engine;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+pub const CHAT_EVENT: &str = "eak://chat-event";
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub struct ChatState {
+    pub store: ConversationStore,
+    cancellations: Mutex<HashMap<String, CancelToken>>,
+}
+
+impl ChatState {
+    pub fn system(dir: Option<PathBuf>) -> Result<Self, String> {
+        Ok(Self {
+            store: ConversationStore::open(dir)?,
+            cancellations: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn in_memory() -> Self {
+        Self {
+            store: ConversationStore::in_memory(),
+            cancellations: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn register_cancel(&self, conversation_id: &str) -> CancelToken {
+        let tok = CancelToken::new();
+        if let Ok(mut map) = self.cancellations.lock() {
+            map.insert(conversation_id.to_string(), tok.clone());
+        }
+        tok
+    }
+
+    fn clear_cancel(&self, conversation_id: &str) {
+        if let Ok(mut map) = self.cancellations.lock() {
+            map.remove(conversation_id);
+        }
+    }
+
+    pub fn cancel(&self, conversation_id: &str) -> bool {
+        if let Ok(map) = self.cancellations.lock() {
+            if let Some(tok) = map.get(conversation_id) {
+                tok.cancel();
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChatEventKind {
+    RunStarted {
+        domain: String,
+        tasks: Vec<OrchestratedTask>,
+    },
+    TaskUpdated {
+        task: OrchestratedTask,
+    },
+    TextDelta {
+        text: String,
+    },
+    ThinkingDelta {
+        text: String,
+    },
+    ToolCallStarted {
+        id: String,
+        name: String,
+    },
+    ToolExecuted {
+        call_id: String,
+        name: String,
+        is_error: bool,
+    },
+    PlanStepRecorded {
+        step: usize,
+        command: String,
+    },
+    ProposalCreated {
+        proposal: AiProposal,
+    },
+    RunCompleted {
+        message: ConversationMessage,
+        conversation: Conversation,
+    },
+    RunFailed {
+        error: String,
+        conversation: Conversation,
+    },
+    RunCancelled {
+        conversation: Conversation,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatEventPayload {
+    pub conversation_id: String,
+    pub run_id: String,
+    pub project_id: Option<String>,
+    pub event: ChatEventKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatSendResult {
+    pub conversation: Conversation,
+    pub message: ConversationMessage,
+    pub proposal: Option<AiProposal>,
+    pub run: TaskRunRecord,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeCapabilityEntry {
+    pub id: String,
+    pub label: String,
+    pub kind: RuntimeKind,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub status_text: String,
+    pub capabilities: RuntimeCapabilities,
+}
+
+pub fn runtime_capabilities(
+    models: &ModelSettings,
+    agents: &AgentsState,
+    project_dir: Option<&std::path::Path>,
+) -> Vec<RuntimeCapabilityEntry> {
+    let mut out = Vec::new();
+    if let Ok(providers) = models.list() {
+        for p in providers {
+            let authenticated = p.status.state == StatusState::Connected || p.has_key || !p.requires_key;
+            let has_model = !p.model.trim().is_empty();
+            let status_text = match p.status.state {
+                StatusState::Connected => "Connected".into(),
+                StatusState::Failed => format!(
+                    "Failed: {}",
+                    p.status.detail.clone().unwrap_or_else(|| "check settings".into())
+                ),
+                StatusState::NotTested => {
+                    if p.requires_key && !p.has_key {
+                        "API key required".into()
+                    } else if !has_model {
+                        "Choose a model".into()
+                    } else {
+                        "Configured".into()
+                    }
+                }
+            };
+            out.push(RuntimeCapabilityEntry {
+                id: format!("provider:{}", p.id),
+                label: p.label,
+                kind: RuntimeKind::NativeProvider,
+                provider_id: Some(p.id),
+                model: if has_model { Some(p.model) } else { None },
+                status_text,
+                capabilities: RuntimeCapabilities::native_provider(
+                    authenticated,
+                    has_model,
+                    "manual_approval",
+                ),
+            });
+        }
+    }
+    for t in crate::agents::tools(agents, project_dir) {
+        let status_text = if !t.capabilities.installed {
+            "Not installed".into()
+        } else if t.signed_in == Some(false) {
+            "Not signed in".into()
+        } else if t.connected == Some(true) {
+            "Connected (MCP)".into()
+        } else {
+            "Installed".into()
+        };
+        out.push(RuntimeCapabilityEntry {
+            id: format!("cli:{}", t.id),
+            label: t.label,
+            kind: RuntimeKind::ExternalCli,
+            provider_id: None,
+            model: None,
+            status_text,
+            capabilities: t.capabilities,
+        });
+    }
+    out
+}
+
+pub fn send_message_with_provider(
+    s: &Session,
+    ai: &AiState,
+    chat: &ChatState,
+    conversation_id: &str,
+    prompt: &str,
+    provider: Box<dyn Provider>,
+    provider_id: Option<String>,
+    model: Option<String>,
+    mode: AgentMode,
+    mut emit: impl FnMut(ChatEventPayload),
+) -> Result<ChatSendResult, String> {
+    if prompt.trim().is_empty() {
+        return Err("empty message".into());
+    }
+    let existing = chat.store.get(conversation_id)?;
+    let (project_id, revision_before, mut engine_copy) = match s.with_engine(|e| {
+        (
+            Some(e.project().id.clone()),
+            e.project().revision,
+            Engine::in_memory(e.project().clone()),
+        )
+    }) {
+        Ok(tuple) => tuple,
+        Err(_) => (
+            None,
+            0,
+            Engine::in_memory(Project::new("No project open")),
+        ),
+    };
+
+    let user_msg = ConversationMessage {
+        id: format!("msg_{}", Uuid::new_v4().simple()),
+        role: MessageRole::User,
+        text: prompt.trim().to_string(),
+        timestamp_ms: now_ms(),
+        provider_id: provider_id.clone(),
+        model: model.clone(),
+        agent_role: Some("engineer".into()),
+        tool_calls: vec![],
+        proposal_ids: vec![],
+        outcome: None,
+        error: None,
+        revision_before: Some(revision_before),
+        revision_after: Some(revision_before),
+    };
+    chat.store
+        .append_message(conversation_id, user_msg, None, Some(revision_before))?;
+
+    let run_id = format!("run_{}", Uuid::new_v4().simple());
+    let domain = classify_request_domain(prompt).to_string();
+    let mut tasks = plan_tasks(prompt, revision_before, model.as_deref());
+    let mut run_rec = TaskRunRecord {
+        run_id: run_id.clone(),
+        conversation_id: conversation_id.to_string(),
+        project_id: project_id.clone(),
+        base_revision: revision_before,
+        status: TaskRunStatus::Running,
+        domain: domain.clone(),
+        tasks: tasks.clone(),
+        started_at_ms: now_ms(),
+        finished_at_ms: None,
+        error: None,
+    };
+    chat.store.upsert_run(conversation_id, run_rec.clone())?;
+
+    let mut send_ev = |kind: ChatEventKind| {
+        emit(ChatEventPayload {
+            conversation_id: conversation_id.to_string(),
+            run_id: run_id.clone(),
+            project_id: project_id.clone(),
+            event: kind,
+        });
+    };
+
+    send_ev(ChatEventKind::RunStarted {
+        domain: domain.clone(),
+        tasks: tasks.clone(),
+    });
+
+    // Mark initial ready task(s) as Running in the task plan.
+    for idx in ready_task_indices(&tasks, 1) {
+        tasks[idx].status = OrchestratedTaskStatus::Running;
+        send_ev(ChatEventKind::TaskUpdated {
+            task: tasks[idx].clone(),
+        });
+    }
+    run_rec.tasks = tasks.clone();
+    let _ = chat.store.upsert_run(conversation_id, run_rec.clone());
+
+    let cancel = chat.register_cancel(conversation_id);
+    let system_suffix = if project_id.is_none() {
+        Some("Note: No EAK project is currently open. Answer general electronics engineering questions honestly and inform the user when a command requires opening a project first.".to_string())
+    } else if tasks.len() > 1 {
+        let plan_lines: Vec<String> = tasks
+            .iter()
+            .map(|t| format!("- [{}] {} ({:?})", t.id, t.title, t.role))
+            .collect();
+        Some(format!(
+            "Orchestrated task plan (domain: {domain}):\n{}\nExecute the required read/check/proposal steps in order.",
+            plan_lines.join("\n")
+        ))
+    } else {
+        None
+    };
+
+    let mut agent = Agent::with_transcript(
+        provider,
+        AgentConfig {
+            name: AGENT_NAME.into(),
+            mode,
+            system_suffix,
+            ..AgentConfig::default()
+        },
+        existing.transcript,
+    );
+
+    let mut tool_records: Vec<ToolCallRecord> = Vec::new();
+    let run = agent.run_streaming(
+        &mut engine_copy,
+        prompt,
+        &mut DenyAll,
+        &cancel,
+        &mut |ev| match ev {
+            AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
+                send_ev(ChatEventKind::TextDelta { text });
+            }
+            AgentStreamEvent::Stream(StreamEvent::ThinkingDelta { text }) => {
+                send_ev(ChatEventKind::ThinkingDelta { text });
+            }
+            AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
+                send_ev(ChatEventKind::ToolCallStarted { id, name });
+            }
+            AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
+                call_id,
+                name,
+                is_error,
+            }) => {
+                tool_records.push(ToolCallRecord {
+                    id: call_id.clone(),
+                    name: name.clone(),
+                    is_error,
+                    summary: String::new(),
+                });
+                send_ev(ChatEventKind::ToolExecuted {
+                    call_id,
+                    name,
+                    is_error,
+                });
+            }
+            AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
+                send_ev(ChatEventKind::PlanStepRecorded { step, command });
+            }
+            AgentStreamEvent::Lifecycle(_) => {}
+        },
+    );
+    chat.clear_cancel(conversation_id);
+
+    let proposal = if !run.plan.is_empty() {
+        let p = ai.record_plan(
+            run.provider.clone(),
+            run.outcome.clone(),
+            run.final_text.clone(),
+            revision_before,
+            run.plan.clone(),
+        )?;
+        send_ev(ChatEventKind::ProposalCreated {
+            proposal: p.clone(),
+        });
+        Some(p)
+    } else {
+        None
+    };
+
+    let (run_status, outcome_label, error_text) = match &run.outcome {
+        AgentOutcome::Completed => (TaskRunStatus::Completed, "completed", None),
+        AgentOutcome::TurnLimitReached => (
+            TaskRunStatus::Completed,
+            "turn_limit_reached",
+            Some("turn limit reached".into()),
+        ),
+        AgentOutcome::Cancelled => (
+            TaskRunStatus::Cancelled,
+            "cancelled",
+            Some("stopped by user".into()),
+        ),
+        AgentOutcome::Refused => (
+            TaskRunStatus::Failed,
+            "refused",
+            Some("provider refused the request".into()),
+        ),
+        AgentOutcome::ProviderFailed(err) => {
+            (TaskRunStatus::Failed, "failed", Some(err.clone()))
+        }
+    };
+
+    let final_task_status = match run_status {
+        TaskRunStatus::Completed => OrchestratedTaskStatus::Completed,
+        TaskRunStatus::Cancelled => OrchestratedTaskStatus::Cancelled,
+        _ => OrchestratedTaskStatus::Failed,
+    };
+    for t in &mut tasks {
+        t.status = final_task_status;
+        t.revision_after = Some(run.revision_after);
+        if let Some(ref e) = error_text {
+            t.error = Some(e.clone());
+        }
+        send_ev(ChatEventKind::TaskUpdated { task: t.clone() });
+    }
+
+    run_rec.status = run_status;
+    run_rec.tasks = tasks;
+    run_rec.finished_at_ms = Some(now_ms());
+    run_rec.error = error_text.clone();
+    chat.store.upsert_run(conversation_id, run_rec.clone())?;
+
+    let assistant_text = if !run.final_text.trim().is_empty() {
+        run.final_text.clone()
+    } else if let Some(ref err) = error_text {
+        err.clone()
+    } else {
+        "(no response text)".into()
+    };
+
+    let assistant_msg = ConversationMessage {
+        id: format!("msg_{}", Uuid::new_v4().simple()),
+        role: MessageRole::Assistant,
+        text: assistant_text,
+        timestamp_ms: now_ms(),
+        provider_id,
+        model,
+        agent_role: Some(existing.summary.lead_agent.clone()),
+        tool_calls: tool_records,
+        proposal_ids: proposal.iter().map(|p| p.id).collect(),
+        outcome: Some(outcome_label.into()),
+        error: error_text.clone(),
+        revision_before: Some(revision_before),
+        revision_after: Some(run.revision_after),
+    };
+
+    let updated_conv = chat.store.append_message(
+        conversation_id,
+        assistant_msg.clone(),
+        Some(agent.transcript().to_vec()),
+        Some(run.revision_after),
+    )?;
+
+    match run_status {
+        TaskRunStatus::Completed => {
+            send_ev(ChatEventKind::RunCompleted {
+                message: assistant_msg.clone(),
+                conversation: updated_conv.clone(),
+            });
+        }
+        TaskRunStatus::Cancelled => {
+            send_ev(ChatEventKind::RunCancelled {
+                conversation: updated_conv.clone(),
+            });
+        }
+        _ => {
+            send_ev(ChatEventKind::RunFailed {
+                error: error_text.unwrap_or_else(|| "run failed".into()),
+                conversation: updated_conv.clone(),
+            });
+        }
+    }
+
+    Ok(ChatSendResult {
+        conversation: updated_conv,
+        message: assistant_msg,
+        proposal,
+        run: run_rec,
+    })
+}
+
+pub mod cmd {
+    use super::*;
+    use tauri::{AppHandle, Emitter, State};
+
+    type R<T> = Result<T, String>;
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_list_conversations(
+        chat: State<'_, ChatState>,
+        project_id: Option<String>,
+        query: Option<String>,
+    ) -> R<Vec<ConversationSummary>> {
+        chat.store.list(project_id.as_deref(), query.as_deref())
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_create_conversation(
+        chat: State<'_, ChatState>,
+        session: State<'_, Session>,
+        models: State<'_, ModelSettings>,
+        title: Option<String>,
+        provider_id: Option<String>,
+        model: Option<String>,
+    ) -> R<Conversation> {
+        let (pid, pname, pdir) = session
+            .with_engine(|e| {
+                let p = e.project();
+                (
+                    Some(p.id.clone()),
+                    Some(p.name.clone()),
+                    e.dir().map(|d| d.display().to_string()),
+                )
+            })
+            .unwrap_or((None, None, None));
+        let (resolved_pid, resolved_model) = if provider_id.is_some() {
+            (provider_id, model)
+        } else if let Ok(list) = models.list() {
+            if let Some(def) = list.iter().find(|p| p.is_default).or_else(|| list.first()) {
+                (
+                    Some(def.id.clone()),
+                    model.or_else(|| (!def.model.is_empty()).then(|| def.model.clone())),
+                )
+            } else {
+                (None, model)
+            }
+        } else {
+            (None, model)
+        };
+        chat.store
+            .create(title.as_deref(), pid, pname, pdir, resolved_pid, resolved_model)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_get_conversation(chat: State<'_, ChatState>, id: String) -> R<Conversation> {
+        chat.store.get(&id)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_rename_conversation(
+        chat: State<'_, ChatState>,
+        id: String,
+        title: String,
+    ) -> R<ConversationSummary> {
+        chat.store.rename(&id, &title)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_delete_conversation(chat: State<'_, ChatState>, id: String) -> R<()> {
+        chat.store.delete(&id)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_set_model(
+        chat: State<'_, ChatState>,
+        id: String,
+        provider_id: Option<String>,
+        model: Option<String>,
+    ) -> R<ConversationSummary> {
+        chat.store.set_model(&id, provider_id, model)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_set_mode(
+        chat: State<'_, ChatState>,
+        id: String,
+        mode: AgentMode,
+    ) -> R<ConversationSummary> {
+        chat.store.set_mode(&id, mode)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_set_lead_agent(
+        chat: State<'_, ChatState>,
+        id: String,
+        lead_agent: String,
+    ) -> R<ConversationSummary> {
+        chat.store.set_lead_agent(&id, &lead_agent)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_send_message(
+        app: AppHandle,
+        session: State<'_, Session>,
+        ai: State<'_, AiState>,
+        models: State<'_, ModelSettings>,
+        chat: State<'_, ChatState>,
+        conversation_id: String,
+        prompt: String,
+        provider_id: Option<String>,
+        model: Option<String>,
+        mode: Option<AgentMode>,
+    ) -> R<ChatSendResult> {
+        let conv = chat.store.get(&conversation_id)?;
+        let eff_provider_id = provider_id.or(conv.summary.provider_id);
+        let eff_model = model.or(conv.summary.model);
+        let eff_mode = mode.unwrap_or(conv.summary.agent_mode);
+        let provider = models
+            .resolve(eff_provider_id.as_deref(), eff_model.as_deref())
+            .map_err(|e| format!("Model provider is not ready: {e}. Open Model settings to configure it."))?;
+        super::send_message_with_provider(
+            &session,
+            &ai,
+            &chat,
+            &conversation_id,
+            &prompt,
+            provider,
+            eff_provider_id,
+            eff_model,
+            eff_mode,
+            |payload| {
+                let _ = app.emit(CHAT_EVENT, &payload);
+            },
+        )
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_stop_generation(chat: State<'_, ChatState>, conversation_id: String) -> R<bool> {
+        Ok(chat.cancel(&conversation_id))
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn chat_runtime_capabilities(
+        models: State<'_, ModelSettings>,
+        agents: State<'_, AgentsState>,
+        session: State<'_, Session>,
+    ) -> R<Vec<RuntimeCapabilityEntry>> {
+        let dir = session
+            .with_engine(|e| e.dir().map(std::path::Path::to_path_buf))
+            .ok()
+            .flatten();
+        Ok(super::runtime_capabilities(&models, &agents, dir.as_deref()))
+    }
+}
+
+pub const CHAT_COMMANDS: [&str; 11] = [
+    "chat_list_conversations",
+    "chat_create_conversation",
+    "chat_get_conversation",
+    "chat_rename_conversation",
+    "chat_delete_conversation",
+    "chat_set_model",
+    "chat_set_mode",
+    "chat_set_lead_agent",
+    "chat_send_message",
+    "chat_stop_generation",
+    "chat_runtime_capabilities",
+];
