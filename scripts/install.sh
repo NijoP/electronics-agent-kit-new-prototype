@@ -233,9 +233,14 @@ if [ -n "${EAK_ASSET_DIR:-}" ]; then
 elif [ -n "$VERSION" ]; then
   TAG="$VERSION"
 else
-  rels="$(api 'releases?per_page=30')" || die "could not query the GitHub releases API for $REPO" \
+  # EAK_RELEASES_JSON (a saved releases API response) lets CI test this lookup.
+  if [ -n "${EAK_RELEASES_JSON:-}" ]; then rels="$(cat "$EAK_RELEASES_JSON")"; else rels="$(api 'releases?per_page=30')"; fi || die "could not query the GitHub releases API for $REPO" \
     "Check your network, or pin a version: --version v0.2.0-rc.1 (GITHUB_TOKEN lifts a rate limit)."
-  TAG="$(printf '%s\n' "$rels" | grep -o '"tag_name": *"v[0-9][^"]*"' | head -n1 | sed 's/.*"\(v[^"]*\)"$/\1/')"
+  # Newest release whose tag is v<digit>... and that is not a draft (pre-releases count, as in install.ps1).
+  # Each release object has "tag_name" before its own "draft"; escaped quotes (\") inside a body never match.
+  TAG="$(printf '%s\n' "$rels" | grep -oE '(^|[^\\])"(tag_name|draft)": *("[^"]*"|true|false)' \
+    | awk '/"tag_name"/ { t = $0; sub(/^.*"tag_name": *"/, "", t); sub(/"$/, "", t); next }
+           /"draft"/ { if (t ~ /^v[0-9]/ && $0 ~ /false$/) { print t; exit } t = "" }')"
   [ -n "$TAG" ] || die "no versioned EAK release (tag v*) is published in $REPO"
 fi
 say "release: $TAG (active now: ${CUR:-none})"

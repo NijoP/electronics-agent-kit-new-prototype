@@ -185,8 +185,12 @@ function Invoke-EakInstaller([string[]] $argv) {
       $h = @{ 'User-Agent' = 'eak-installer' }
       $tok = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $env:GH_TOKEN }
       if ($tok) { $h['Authorization'] = "Bearer $tok" }
-      try { $rels = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $h }
-      catch { Fail "could not query the GitHub releases API for $repo ($($_.Exception.Message))" @('Check your network, or pin a version: $env:EAK_VERSION=''v0.2.0-rc.1'' (GITHUB_TOKEN lifts a rate limit).') }
+      # EAK_RELEASES_JSON (a saved releases API response) lets CI test this lookup.
+      if ($env:EAK_RELEASES_JSON) { $rels = Get-Content -Raw $env:EAK_RELEASES_JSON | ConvertFrom-Json }
+      else {
+        try { $rels = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $h }
+        catch { Fail "could not query the GitHub releases API for $repo ($($_.Exception.Message))" @('Check your network, or pin a version: $env:EAK_VERSION=''v0.2.0-rc.1'' (GITHUB_TOKEN lifts a rate limit).') }
+      }
       $first = @($rels | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d' })[0]
       if (-not $first) { Fail "no versioned EAK release (tag v*) is published in $repo" }
       $tag = $first.tag_name
