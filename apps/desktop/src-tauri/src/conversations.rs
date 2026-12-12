@@ -111,6 +111,17 @@ pub enum ChatEventKind {
         id: String,
         name: String,
     },
+    ToolCallInput {
+        call_id: String,
+        name: String,
+        input_preview: String,
+    },
+    ToolCallOutput {
+        call_id: String,
+        name: String,
+        is_error: bool,
+        summary: String,
+    },
     ToolExecuted {
         call_id: String,
         name: String,
@@ -388,6 +399,10 @@ pub fn send_message_with_provider(
     );
 
     let mut tool_records: Vec<ToolCallRecord> = Vec::new();
+    let mut tool_inputs: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut tool_summaries: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let mut handle_stream = |ev: AgentStreamEvent| match ev {
         AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
             send_ev(ChatEventKind::TextDelta { text });
@@ -398,16 +413,45 @@ pub fn send_message_with_provider(
         AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
             send_ev(ChatEventKind::ToolCallStarted { id, name });
         }
+        AgentStreamEvent::Lifecycle(AgentEvent::ToolStarting {
+            call_id,
+            name,
+            input_preview,
+        }) => {
+            tool_inputs.insert(call_id.clone(), input_preview.clone());
+            send_ev(ChatEventKind::ToolCallInput {
+                call_id,
+                name,
+                input_preview,
+            });
+        }
+        AgentStreamEvent::Lifecycle(AgentEvent::ToolOutput {
+            call_id,
+            name,
+            is_error,
+            summary,
+        }) => {
+            tool_summaries.insert(call_id.clone(), summary.clone());
+            send_ev(ChatEventKind::ToolCallOutput {
+                call_id,
+                name,
+                is_error,
+                summary,
+            });
+        }
         AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
             call_id,
             name,
             is_error,
         }) => {
+            let input_preview = tool_inputs.remove(&call_id).unwrap_or_default();
+            let summary = tool_summaries.remove(&call_id).unwrap_or_default();
             tool_records.push(ToolCallRecord {
                 id: call_id.clone(),
                 name: name.clone(),
                 is_error,
-                summary: String::new(),
+                input_preview,
+                summary,
             });
             send_ev(ChatEventKind::ToolExecuted {
                 call_id,

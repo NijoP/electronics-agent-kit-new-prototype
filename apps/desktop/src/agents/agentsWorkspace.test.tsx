@@ -203,7 +203,15 @@ beforeEach(() => {
           provider_id: "mock_nim",
           model: "nvidia/nemotron-3-ultra-550b-a55b",
           agent_role: "lead",
-          tool_calls: [{ id: "tc1", name: "get_design_summary", is_error: false, summary: "" }],
+          tool_calls: [
+            {
+              id: "tc1",
+              name: "get_design_summary",
+              is_error: false,
+              input_preview: "{}",
+              summary: "Fixture board: 4 sheets, 12 nets",
+            },
+          ],
           proposal_ids: [101],
           outcome: "completed",
           revision_before: 4,
@@ -382,7 +390,9 @@ describe("Agents workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await screen.findByText(/Checked design summary and prepared SetProjectName proposal/);
+    expect(screen.getByText("Execution steps (1)")).toBeTruthy();
     expect(screen.getByText("get_design_summary")).toBeTruthy();
+    expect(screen.getByText("Fixture board: 4 sheets, 12 nets")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Proposal 101" })).toBeTruthy();
     expect(inspector().getByText("Schematic engineering task")).toBeTruthy();
 

@@ -36,6 +36,8 @@ pub struct ToolCallRecord {
     pub name: String,
     pub is_error: bool,
     #[serde(default)]
+    pub input_preview: String,
+    #[serde(default)]
     pub summary: String,
 }
 
@@ -678,8 +680,46 @@ pub fn classify_request_domain(prompt: &str) -> &'static str {
     }
 }
 
+/// Returns `true` when the prompt is a short greeting or casual check-in that should not
+/// spawn a heavyweight task-graph card.
+pub fn is_conversational_greeting(prompt: &str) -> bool {
+    let cleaned: String = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 4 {
+        return false;
+    }
+    const GREETINGS: &[&str] = &[
+        "hi",
+        "hey",
+        "hello",
+        "yo",
+        "sup",
+        "morning",
+        "afternoon",
+        "evening",
+        "thanks",
+        "thank",
+        "you",
+        "ok",
+        "okay",
+        "good",
+        "how",
+        "are",
+        "there",
+        "eak",
+        "bye",
+    ];
+    words.iter().all(|w| GREETINGS.contains(w))
+}
+
 /// Build a dependency-validated task plan for the request.
 ///
+/// - Greetings and casual check-ins return an empty plan (no artificial task card).
 /// - Simple requests produce a single lead task (no unnecessary multi-agent overhead).
 /// - Multi-stage requests (e.g. schematic + ERC + PCB + DRC, or review + fix + verify) produce
 ///   a dependency-ordered task graph where review roles always hold `WriteScope::None` and
@@ -689,6 +729,9 @@ pub fn plan_tasks(
     base_revision: u64,
     lead_model: Option<&str>,
 ) -> Vec<OrchestratedTask> {
+    if is_conversational_greeting(prompt) {
+        return vec![];
+    }
     let p = prompt.to_ascii_lowercase();
     let domain = classify_request_domain(prompt);
     let model = lead_model.map(str::to_string);
@@ -1188,5 +1231,13 @@ mod tests {
 
         assert!(store.pop_failed_turn(&c.summary.id, "continue").unwrap());
         assert_eq!(store.get(&c.summary.id).unwrap().messages.len(), 0);
+    }
+
+    #[test]
+    fn conversational_greeting_skips_task_graph() {
+        assert!(plan_tasks("Hey", 1, None).is_empty());
+        assert!(plan_tasks("hello!", 1, None).is_empty());
+        assert!(plan_tasks("thanks", 1, None).is_empty());
+        assert!(!plan_tasks("Hey, run ERC on the schematic", 1, None).is_empty());
     }
 }

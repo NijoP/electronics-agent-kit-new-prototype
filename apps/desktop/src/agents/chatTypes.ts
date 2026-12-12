@@ -42,8 +42,20 @@ export interface ToolCallRecord {
   id: string;
   name: string;
   is_error: boolean;
+  input_preview?: string;
   summary: string;
 }
+
+export type TimelineEntry =
+  | { kind: "text"; text: string }
+  | {
+      kind: "tool";
+      id: string;
+      name: string;
+      inputPreview?: string;
+      summary?: string;
+      status: "running" | "done" | "error";
+    };
 
 export interface ConversationMessage {
   id: string;
@@ -124,6 +136,8 @@ export type ChatEventKind =
   | { type: "text_delta"; text: string }
   | { type: "thinking_delta"; text: string }
   | { type: "tool_call_started"; id: string; name: string }
+  | { type: "tool_call_input"; call_id: string; name: string; input_preview: string }
+  | { type: "tool_call_output"; call_id: string; name: string; is_error: boolean; summary: string }
   | { type: "tool_executed"; call_id: string; name: string; is_error: boolean }
   | { type: "plan_step_recorded"; step: number; command: string }
   | { type: "proposal_created"; proposal: AiProposal }

@@ -7,6 +7,7 @@ import type {
   ConversationMessage,
   OrchestratedTask,
   OrchestratedTaskStatus,
+  TimelineEntry,
 } from "./chatTypes";
 
 export const LEAD_AGENTS = [
@@ -158,11 +159,67 @@ function ProposalCard({
   );
 }
 
+function ToolStepRow({
+  name,
+  status,
+  inputPreview,
+  summary,
+}: {
+  name: string;
+  status: "running" | "done" | "error";
+  inputPreview?: string;
+  summary?: string;
+}) {
+  const glyph = status === "running" ? "●" : status === "done" ? "✓" : "✗";
+  const statusLabel = status === "running" ? "running…" : status === "done" ? "done" : "failed";
+  const hasDetail = Boolean((inputPreview && inputPreview.trim()) || (summary && summary.trim()));
+  if (!hasDetail) {
+    return (
+      <div className={`ag-step-row ag-step-${status}`}>
+        <div className="ag-step-summary">
+          <span className="ag-step-glyph" aria-hidden="true">
+            {glyph}
+          </span>
+          <code className="ag-step-name">{name}</code>
+          <span className="ag-step-status muted">{statusLabel}</span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <details className={`ag-step-row ag-step-${status}`}>
+      <summary className="ag-step-summary">
+        <span className="ag-step-glyph" aria-hidden="true">
+          {glyph}
+        </span>
+        <code className="ag-step-name">{name}</code>
+        {inputPreview && <span className="ag-step-preview muted">{inputPreview}</span>}
+        <span className="ag-step-status muted">{statusLabel}</span>
+      </summary>
+      <div className="ag-step-detail">
+        {inputPreview && (
+          <div className="ag-step-detail-block">
+            <span className="muted">Input</span>
+            <pre className="ag-step-io">{inputPreview}</pre>
+          </div>
+        )}
+        {summary && (
+          <div className="ag-step-detail-block">
+            <span className="muted">Result</span>
+            <pre className="ag-step-io">{summary}</pre>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
 export interface StreamingState {
   active: boolean;
   text: string;
   thinking: string;
   activeTools: { id: string; name: string; status: "running" | "done" | "error" }[];
+  timeline: TimelineEntry[];
   tasks: OrchestratedTask[];
   domain: string | null;
 }
@@ -247,7 +304,7 @@ export function ConversationPanel({
     if (typeof endRef.current?.scrollIntoView === "function") {
       endRef.current.scrollIntoView({ block: "end" });
     }
-  }, [conversation?.messages.length, streaming.text, streaming.activeTools.length]);
+  }, [conversation?.messages.length, streaming.text, streaming.activeTools.length, streaming.timeline.length]);
 
   const submit = async () => {
     if (sendBlocker) return;
@@ -410,14 +467,26 @@ export function ConversationPanel({
               </header>
               <div className="ag-msg-body">{renderFormattedText(m.text)}</div>
               {m.tool_calls.length > 0 && (
-                <ul className="ag-chat-tools" aria-label="Tool calls">
-                  {m.tool_calls.map((tc) => (
-                    <li key={tc.id}>
-                      <code>{tc.name}</code>{" "}
-                      <Pill tone={tc.is_error ? "bad" : "ok"}>{tc.is_error ? "error" : "ok"}</Pill>
-                    </li>
-                  ))}
-                </ul>
+                <details
+                  className="ag-steps-group"
+                  open={m.tool_calls.length <= 4}
+                  aria-label="Tool calls"
+                >
+                  <summary className="muted">
+                    Execution steps ({m.tool_calls.length})
+                  </summary>
+                  <div className="ag-timeline">
+                    {m.tool_calls.map((tc) => (
+                      <ToolStepRow
+                        key={tc.id}
+                        name={tc.name}
+                        status={tc.is_error ? "error" : "done"}
+                        inputPreview={tc.input_preview}
+                        summary={tc.summary}
+                      />
+                    ))}
+                  </div>
+                </details>
               )}
               {m.proposal_ids.map((pid) => {
                 const prop = proposalsById[pid];
@@ -453,20 +522,48 @@ export function ConversationPanel({
                 <pre>{streaming.thinking}</pre>
               </details>
             )}
-            {streaming.activeTools.length > 0 && (
-              <ul className="ag-chat-tools" aria-label="Active tool calls">
-                {streaming.activeTools.map((t) => (
-                  <li key={t.id}>
-                    <code>{t.name}</code>{" "}
-                    <Pill tone={t.status === "error" ? "bad" : t.status === "done" ? "ok" : "info"}>
-                      {t.status}
-                    </Pill>
-                  </li>
+            {streaming.tasks.length > 0 && (
+              <div className="ag-plan-steps" aria-label="Execution plan">
+                {streaming.tasks.map((t) => (
+                  <div key={t.id} className={`ag-plan-step ag-plan-step-${t.status}`}>
+                    <span className="ag-step-glyph" aria-hidden="true">
+                      {t.status === "completed"
+                        ? "✓"
+                        : t.status === "running"
+                          ? "●"
+                          : t.status === "failed"
+                            ? "✗"
+                            : "○"}
+                    </span>
+                    <span className="ag-plan-step-title">{t.title}</span>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
-            <div className="ag-msg-body">
-              {streaming.text ? renderFormattedText(streaming.text) : <p className="muted">Thinking and inspecting project…</p>}
+            <div className="ag-msg-body ag-timeline">
+              {streaming.timeline.length > 0 ? (
+                streaming.timeline.map((entry, idx) =>
+                  entry.kind === "text" ? (
+                    <div key={`txt-${idx}`}>{renderFormattedText(entry.text)}</div>
+                  ) : (
+                    <ToolStepRow
+                      key={entry.id}
+                      name={entry.name}
+                      status={entry.status}
+                      inputPreview={entry.inputPreview}
+                      summary={entry.summary}
+                    />
+                  ),
+                )
+              ) : streaming.activeTools.length > 0 ? (
+                streaming.activeTools.map((t) => (
+                  <ToolStepRow key={t.id} name={t.name} status={t.status} />
+                ))
+              ) : streaming.text ? (
+                renderFormattedText(streaming.text)
+              ) : (
+                <p className="muted">Thinking…</p>
+              )}
             </div>
           </article>
         )}

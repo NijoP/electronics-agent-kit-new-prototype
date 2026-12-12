@@ -147,6 +147,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     text: "",
     thinking: "",
     activeTools: [],
+    timeline: [],
     tasks: [],
     domain: null,
   });
@@ -330,7 +331,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         ]);
       };
       if (k.type === "run_started") {
-        setStreaming({ active: true, text: "", thinking: "", activeTools: [], tasks: k.tasks, domain: k.domain });
+        setStreaming({ active: true, text: "", thinking: "", activeTools: [], timeline: [], tasks: k.tasks, domain: k.domain });
         pushActivity("run_started", `Orchestrating (${k.domain}): ${k.tasks.length} task(s)`);
       } else if (k.type === "task_updated") {
         setStreaming((s) => ({
@@ -340,20 +341,57 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             : [...s.tasks, k.task],
         }));
       } else if (k.type === "text_delta") {
-        setStreaming((s) => ({ ...s, text: s.text + k.text }));
+        setStreaming((s) => {
+          const last = s.timeline[s.timeline.length - 1];
+          const timeline =
+            last && last.kind === "text"
+              ? [...s.timeline.slice(0, -1), { kind: "text" as const, text: last.text + k.text }]
+              : [...s.timeline, { kind: "text" as const, text: k.text }];
+          return { ...s, text: s.text + k.text, timeline };
+        });
       } else if (k.type === "thinking_delta") {
         setStreaming((s) => ({ ...s, thinking: s.thinking + k.text }));
       } else if (k.type === "tool_call_started") {
         setStreaming((s) => ({
           ...s,
           activeTools: [...s.activeTools, { id: k.id, name: k.name, status: "running" }],
+          timeline: [
+            ...s.timeline,
+            { kind: "tool", id: k.id, name: k.name, status: "running" },
+          ],
         }));
         pushActivity("tool_call", `Running ${k.name}`);
+      } else if (k.type === "tool_call_input") {
+        setStreaming((s) => ({
+          ...s,
+          timeline: s.timeline.some((e) => e.kind === "tool" && e.id === k.call_id)
+            ? s.timeline.map((e) =>
+                e.kind === "tool" && e.id === k.call_id ? { ...e, inputPreview: k.input_preview } : e,
+              )
+            : [
+                ...s.timeline,
+                { kind: "tool", id: k.call_id, name: k.name, inputPreview: k.input_preview, status: "running" },
+              ],
+        }));
+      } else if (k.type === "tool_call_output") {
+        setStreaming((s) => ({
+          ...s,
+          timeline: s.timeline.map((e) =>
+            e.kind === "tool" && e.id === k.call_id
+              ? { ...e, summary: k.summary, status: k.is_error ? "error" : "done" }
+              : e,
+          ),
+        }));
       } else if (k.type === "tool_executed") {
         setStreaming((s) => ({
           ...s,
           activeTools: s.activeTools.map((t) =>
             t.id === k.call_id ? { ...t, status: k.is_error ? "error" : "done" } : t,
+          ),
+          timeline: s.timeline.map((e) =>
+            e.kind === "tool" && e.id === k.call_id
+              ? { ...e, status: k.is_error ? "error" : "done" }
+              : e,
           ),
         }));
       } else if (k.type === "proposal_created") {
@@ -635,7 +673,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         setActiveConv(created);
         setSel({ kind: "conversation", id: convId });
       }
-      setStreaming({ active: true, text: "", thinking: "", activeTools: [], tasks: [], domain: null });
+      setStreaming({ active: true, text: "", thinking: "", activeTools: [], timeline: [], tasks: [], domain: null });
       const res = await api.chatSendMessage(
         convId,
         text,

@@ -159,6 +159,17 @@ pub enum AgentEvent {
         stop_reason: StopReason,
         usage: Usage,
     },
+    ToolStarting {
+        call_id: String,
+        name: String,
+        input_preview: String,
+    },
+    ToolOutput {
+        call_id: String,
+        name: String,
+        is_error: bool,
+        summary: String,
+    },
     ToolExecuted {
         call_id: String,
         name: String,
@@ -236,6 +247,8 @@ fn system_prompt(mode: AgentMode, suffix: Option<&str>) -> String {
     let mut base = format!(
         "You are the EAK lead engineering agent for an electronics design project.\n{mode_rules}\n\
 Rules:\n\
+- For greetings, casual check-ins (e.g. \"hey\", \"hello\", \"thanks\"), or general questions that do not ask to inspect or modify the project, reply naturally and concisely in plain language without invoking project tools.\n\
+- For engineering tasks, start with a brief step-by-step plan, then execute the required tools sequentially and report each key finding concisely.\n\
 - The design changes only through the typed EAK command tools; never invent object ids - read them with get_design_summary / get_netlist.\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
@@ -461,6 +474,15 @@ impl Agent {
             }
             let mut results = vec![];
             for (i, call) in resp.tool_calls.iter().enumerate() {
+                let input_preview = truncate(call.input.to_string(), 180)
+                    .replace('\n', " ")
+                    .trim()
+                    .to_string();
+                ctx.emit(AgentEvent::ToolStarting {
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    input_preview,
+                });
                 let (content, is_error) = if cancel.is_cancelled() {
                     (
                         "cancelled by the user before this tool ran".to_string(),
@@ -477,6 +499,16 @@ impl Agent {
                 } else {
                     self.dispatch(&mut ctx, call, &resp.text, &command_tools)
                 };
+                let summary = truncate(content.clone(), 280)
+                    .replace('\n', " ")
+                    .trim()
+                    .to_string();
+                ctx.emit(AgentEvent::ToolOutput {
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    is_error,
+                    summary,
+                });
                 ctx.emit(AgentEvent::ToolExecuted {
                     call_id: call.id.clone(),
                     name: call.name.clone(),
