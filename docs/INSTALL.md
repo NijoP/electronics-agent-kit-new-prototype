@@ -17,7 +17,8 @@ install the prebuilt `eak` CLI, `eak-mcp` and the desktop app from a
 **Tested:** the [`install`](../.github/workflows/install.yml) workflow runs both scripts for real against the
 published releases on GitHub-hosted runners (Ubuntu 22.04 and latest, macOS latest on Apple silicon, macOS 15
 Intel, Windows latest with Windows PowerShell 5.1): install a pinned older release, run `eak --help`, update to
-the latest, check the no-op second update, roll back, refuse a file whose SHA-256 does not match, uninstall.
+the latest, check the no-op second update, roll back, refuse a missing release, a rollback with no kept version
+and a file whose SHA-256 does not match, check that "latest" skips a draft release, uninstall.
 That is the only testing: no physical machine, no other distribution, no launch of the desktop app.
 
 ### Commands
@@ -34,12 +35,13 @@ Piped, pass arguments after `sh -s --`, e.g. `curl -fsSL .../scripts/install.sh 
 
 | Option (Linux/macOS) | Windows | Environment | Meaning |
 |---|---|---|---|
-| `--version TAG` | `-Version TAG` | `EAK_VERSION` | use release `TAG` (e.g. `v0.2.0-rc.1`) instead of the latest |
+| `--version TAG` | `-Version TAG` | `EAK_VERSION` | use release `TAG` (e.g. `v0.2.0-rc.1`) instead of the latest (the newest non-draft `v*` release; pre-releases count) |
 | `--cli-only` | `-CliOnly` | `EAK_CLI_ONLY=1` | only `eak` and `eak-mcp`, no desktop app (an update keeps what the install has) |
 | `--force` | `-Force` | `EAK_FORCE=1` (Windows) | reinstall the active version; on Linux/macOS also replace an `eak` the installer did not create |
 | | | `GITHUB_TOKEN` / `GH_TOKEN` | optional, lifts the GitHub API rate limit for "latest" |
 | | | `EAK_REPO`, `EAK_HOME`, `EAK_BIN_DIR` (Linux/macOS) | other repository; install root; command directory |
 | | | `EAK_ASSET_DIR` | install from release files in a directory (CI) |
+| | | `EAK_RELEASES_JSON` | read a saved GitHub releases API response instead of querying it (CI) |
 
 ### What it does
 1. **Detects the platform** (OS, CPU; Rosetta picks the native arm64 build) and **existing installs**: its own

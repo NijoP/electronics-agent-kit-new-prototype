@@ -44,12 +44,24 @@ jobs:
             else test -x "$HOME/.local/bin/eak-desktop" && test -x ~/.local/share/eak-release/current/app/AppRun && grep -q eak-release-install ~/.local/share/applications/eak.desktop && readlink ~/.local/share/eak-release/current; fi
           }
 
+          # A release that does not exist is refused before anything is installed.
+          if sh scripts/install.sh install --version v0.0.0-no-such-release 2> err.txt; then echo "missing release was installed" >&2; exit 1; fi
+          cat err.txt
+          grep -q 'release v0.0.0-no-such-release was not found' err.txt
+          test "$(st installed)" = none
+
           I install --version "$OLD"
           test "$(st installed)" = "$OLD"
           test "$(st components)" = "cli desktop"
           "$eak" --help > /dev/null
           test -x "$HOME/.local/bin/eak-mcp"
           d_old="$(desktop_version)"; echo "desktop after install: $d_old"
+          # Nothing is kept yet, so rollback is refused and nothing changes.
+          if sh scripts/install.sh rollback 2> err.txt; then echo "rollback with no previous version succeeded" >&2; exit 1; fi
+          cat err.txt
+          grep -q 'no previous version is kept' err.txt
+          test "$(st installed)" = "$OLD"
+          "$eak" --help > /dev/null
 
           I update
           new="$(st installed)"; echo "updated to $new"
@@ -66,6 +78,12 @@ jobs:
           test "$(st previous)" = "$new"
           "$eak" --help > /dev/null
           test "$(desktop_version)" = "$d_old"
+
+          # "latest" skips draft releases (a pre-release counts, as in install.ps1): a newer draft is ignored.
+          printf '[{"tag_name": "v99.0.0", "draft": true, "prerelease": false, "body": "x"},{"tag_name": "%s", "draft": false, "prerelease": true}]' "$OLD" > rel.json
+          EAK_RELEASES_JSON=rel.json sh scripts/install.sh update | tee out.txt
+          grep -qF "release: $OLD " out.txt
+          grep -q 'already installed and active' out.txt
 
           # A file that does not match SHA256SUMS is refused and nothing changes.
           case "$RUNNER_OS-$(uname -m)" in Linux-*) cli=eak-cli-linux-x86_64.tar.gz ;; macOS-arm64) cli=eak-cli-macos-aarch64.tar.gz ;; *) cli=eak-cli-macos-x86_64.tar.gz ;; esac
@@ -106,6 +124,13 @@ jobs:
           $eak = Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak.exe'
           function Test-Cli { & $eak --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "eak --help exited $LASTEXITCODE" } }
 
+          # A release that does not exist is refused before anything is installed.
+          $o = & ./scripts/install.ps1 install -Version v0.0.0-no-such-release 6>&1 | Out-String; $rc = $LASTEXITCODE
+          Write-Host $o
+          Assert ($rc -eq 1) 'missing release failed'
+          Assert ($o -match 'release v0\.0\.0-no-such-release was not found') 'missing release reported'
+          Assert ((St 'installed') -eq 'none') 'nothing installed after missing release'
+
           I install -Version $env:OLD
           Assert ((St 'installed') -eq $env:OLD) 'installed = OLD'
           Assert ((St 'components') -eq 'cli desktop') 'components'
@@ -113,6 +138,13 @@ jobs:
           Assert (Test-Path (Join-Path $env:LOCALAPPDATA 'EAK-release\bin\eak-mcp.exe')) 'eak-mcp.exe'
           Assert (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains (Split-Path $eak)) 'bin on user PATH'
           $dOld = DesktopVersion; Write-Host "desktop after install: $dOld"; Assert $dOld 'desktop registered'
+          # Nothing is kept yet, so rollback is refused and nothing changes.
+          $o = & ./scripts/install.ps1 rollback 6>&1 | Out-String; $rc = $LASTEXITCODE
+          Write-Host $o
+          Assert ($rc -eq 1) 'rollback with no previous version failed'
+          Assert ($o -match 'no previous version is kept') 'no previous version reported'
+          Assert ((St 'installed') -eq $env:OLD) 'state unchanged after refused rollback'
+          Test-Cli
 
           I update
           $new = St 'installed'; Write-Host "updated to $new"
@@ -129,6 +161,17 @@ jobs:
           Assert ((St 'previous') -eq $new) 'previous = new'
           Test-Cli
           Assert ((DesktopVersion) -eq $dOld) 'desktop rolled back'
+
+          # "latest" skips draft releases (a pre-release counts): a newer draft is ignored.
+          $rel = Join-Path $env:RUNNER_TEMP 'rel.json'
+          Set-Content $rel ('[{"tag_name": "v99.0.0", "draft": true, "prerelease": false},{"tag_name": "' + $env:OLD + '", "draft": false, "prerelease": true}]')
+          $env:EAK_RELEASES_JSON = $rel
+          $o = & ./scripts/install.ps1 update 6>&1 | Out-String; $rc = $LASTEXITCODE
+          Remove-Item Env:EAK_RELEASES_JSON
+          Write-Host $o
+          Assert ($rc -eq 0) 'update with a draft newest release'
+          Assert ($o -match "release: $([regex]::Escape($env:OLD)) ") 'draft skipped'
+          Assert ($o -match 'already installed and active') 'no-op on OLD'
 
           # A file that does not match SHA256SUMS is refused and nothing changes.
           $bad = Join-Path $env:RUNNER_TEMP 'bad'; New-Item -ItemType Directory -Force $bad | Out-Null
