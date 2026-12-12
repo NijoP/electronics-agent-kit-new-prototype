@@ -1256,3 +1256,72 @@ fn conversational_orchestration_persists_proposes_applies_and_isolates_projects(
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&conv_dir);
 }
+
+#[test]
+fn autonomous_mode_applies_non_destructive_commands_to_live_engine() {
+    use eak_desktop::ai::AiState;
+    use eak_desktop::conversations::{send_message_with_provider, ChatState};
+    use eak_intelligence::mock::{ScriptedProvider, Step};
+    use eak_intelligence::{AgentMode, ChatResponse, ToolCall};
+    use serde_json::json;
+
+    let d = tmpdir("conv-auto");
+    let s = session();
+    create_project(&s, &path(&d), "Auto Test").unwrap();
+    let ai = AiState::default();
+    let chat = ChatState::in_memory();
+
+    let conv = chat
+        .store
+        .create(
+            None,
+            Some(current_project(&s).unwrap().project.id),
+            Some("Auto Test".into()),
+            Some(path(&d)),
+            Some("mock".into()),
+            Some("mock-model".into()),
+        )
+        .unwrap();
+
+    let provider = ScriptedProvider::new(vec![
+        Step::Respond(ChatResponse::tool_calls(
+            "Adding sheet and renaming project.",
+            vec![
+                ToolCall {
+                    id: "tc_1".into(),
+                    name: "AddSheet".into(),
+                    arguments: json!({"name": "Power"}),
+                },
+                ToolCall {
+                    id: "tc_2".into(),
+                    name: "SetProjectName".into(),
+                    arguments: json!({"name": "Auto Board"}),
+                },
+            ],
+        )),
+        Step::Respond(ChatResponse::text("Done.")),
+    ]);
+
+    let res = send_message_with_provider(
+        &s,
+        &ai,
+        &chat,
+        &conv.summary.id,
+        "Add a Power sheet and rename project to Auto Board",
+        Box::new(provider),
+        Some("mock".into()),
+        Some("mock-model".into()),
+        AgentMode::Autonomous,
+        |_| {},
+    )
+    .unwrap();
+
+    assert!(res.proposal.is_none());
+    let p = current_project(&s).unwrap().project;
+    assert_eq!(p.revision, 2);
+    assert_eq!(p.name, "Auto Board");
+    assert_eq!(p.schematic.sheets.len(), 2);
+
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
