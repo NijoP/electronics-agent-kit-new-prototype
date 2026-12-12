@@ -211,12 +211,9 @@ export function FileExplorer({ projectId, rootLabel, cwd, onCwd, revision, onOpe
     e.preventDefault();
   };
 
-  const targetDir = (entry: FileEntry | null = selectedEntry) =>
-    entry ? (entry.is_dir ? entry.rel : parentOf(entry.rel)) : "";
-
   const uploadList = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const baseDir = targetDir();
+    const baseDir = targetDir(selectedEntry);
     setBusy(true);
     let count = 0;
     try {

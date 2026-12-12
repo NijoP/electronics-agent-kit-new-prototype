@@ -230,6 +230,10 @@ export const IPC_COMMANDS = [
   "chat_send_message",
   "chat_stop_generation",
   "chat_runtime_capabilities",
+  "project_file_write_bytes",
+  "project_file_read_data_url",
+  "project_memory_get",
+  "project_memory_save",
   ...TERMINAL_IPC,
   ...AGENT_IPC,
 ] as const;
