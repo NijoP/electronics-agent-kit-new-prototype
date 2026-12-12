@@ -57,6 +57,8 @@ pub struct AgentConfig {
     pub max_tool_calls_per_turn: usize,
     pub max_tokens: u32,
     pub max_tool_output_chars: usize,
+    /// Optional specialist or task-context suffix appended to the system prompt.
+    pub system_suffix: Option<String>,
 }
 
 impl Default for AgentConfig {
@@ -69,6 +71,7 @@ impl Default for AgentConfig {
             max_tool_calls_per_turn: 16,
             max_tokens: 16_000,
             max_tool_output_chars: 60_000,
+            system_suffix: None,
         }
     }
 }
@@ -188,6 +191,14 @@ pub enum AgentEvent {
     },
 }
 
+/// Real-time events emitted during [`Agent::run_streaming`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentStreamEvent {
+    Stream(StreamEvent),
+    Lifecycle(AgentEvent),
+}
+
 /// Run log (AI-01 evidence: agent run log, commands, revisions).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AgentRun {
@@ -216,13 +227,13 @@ pub struct Agent {
     plan_base: Option<(Id, u64)>,
 }
 
-fn system_prompt(mode: AgentMode) -> String {
+fn system_prompt(mode: AgentMode, suffix: Option<&str>) -> String {
     let mode_rules = match mode {
         AgentMode::Manual => "MODE: MANUAL. The user applies every change. Inspect with read-only tools; propose changes as EAK command tool calls. Each call is validated and previewed on a sandbox copy and recorded as a plan step; nothing is applied to the project. Summarise the plan and the checks to run afterwards.",
         AgentMode::Assisted => "MODE: ASSISTED. Apply changes with EAK command tool calls. Each command is previewed and applied only if the user approves it; a denied command is not applied - do not retry it unchanged. After changes, run the relevant checks (run_erc / run_drc) and report their results.",
         AgentMode::Autonomous => "MODE: AUTONOMOUS. Apply changes with EAK command tool calls. Commands inside the user's pre-authorised scope apply without asking; others (and every destructive command) need the user's approval - a denied command is not applied, do not retry it unchanged. After changes, run the relevant checks (run_erc / run_drc) and report their results.",
     };
-    format!(
+    let mut base = format!(
         "You are the EAK lead engineering agent for an electronics design project.\n{mode_rules}\n\
 Rules:\n\
 - The design changes only through the typed EAK command tools; never invent object ids - read them with get_design_summary / get_netlist.\n\
@@ -230,7 +241,12 @@ Rules:\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
 - A command being accepted is not validation. Never claim a design is verified, correct, or manufacturing-ready; report ERC/DRC findings and their not_implemented/limitations lists as given.\n\
 - If a command is rejected as stale, refresh with get_design_summary before retrying."
-    )
+    );
+    if let Some(s) = suffix.map(str::trim).filter(|s| !s.is_empty()) {
+        base.push_str("\n\n");
+        base.push_str(s);
+    }
+    base
 }
 
 fn truncate(s: String, max: usize) -> String {
@@ -275,6 +291,14 @@ struct Ctx<'a> {
     plan: Vec<PlannedStep>,
     plan_sandbox: Option<Engine>,
     events: Vec<AgentEvent>,
+    sink: &'a mut dyn FnMut(AgentStreamEvent),
+}
+
+impl<'a> Ctx<'a> {
+    fn emit(&mut self, event: AgentEvent) {
+        (self.sink)(AgentStreamEvent::Lifecycle(event.clone()));
+        self.events.push(event);
+    }
 }
 
 impl Agent {
@@ -287,6 +311,27 @@ impl Agent {
             pending_plan: vec![],
             plan_base: None,
         }
+    }
+
+    /// Restore an agent with an existing multi-turn conversation transcript.
+    pub fn with_transcript(
+        provider: Box<dyn Provider>,
+        config: AgentConfig,
+        transcript: Vec<ChatMessage>,
+    ) -> Agent {
+        Agent {
+            provider,
+            config,
+            transcript,
+            observed: None,
+            pending_plan: vec![],
+            plan_base: None,
+        }
+    }
+
+    /// Switch the underlying provider without discarding conversation history.
+    pub fn set_provider(&mut self, provider: Box<dyn Provider>) {
+        self.provider = provider;
     }
 
     pub fn transcript(&self) -> &[ChatMessage] {
@@ -335,6 +380,18 @@ impl Agent {
         approver: &mut dyn Approver,
         cancel: &CancelToken,
     ) -> AgentRun {
+        self.run_streaming(engine, prompt, approver, cancel, &mut |_| {})
+    }
+
+    /// Like [`run`](Self::run), streaming provider deltas and lifecycle events to `sink`.
+    pub fn run_streaming(
+        &mut self,
+        engine: &mut Engine,
+        prompt: &str,
+        approver: &mut dyn Approver,
+        cancel: &CancelToken,
+        sink: &mut dyn FnMut(AgentStreamEvent),
+    ) -> AgentRun {
         self.sync_observed(engine);
         let revision_before = engine.project().revision;
         let mode = self.config.mode;
@@ -348,6 +405,7 @@ impl Agent {
             plan: vec![],
             plan_sandbox,
             events: vec![],
+            sink,
         };
         self.transcript.push(ChatMessage::User {
             text: prompt.into(),
@@ -357,6 +415,7 @@ impl Agent {
         let mut usage = Usage::default();
         let mut final_text = String::new();
         let mut turns = 0;
+        let sys = system_prompt(mode, self.config.system_suffix.as_deref());
         let outcome = loop {
             if cancel.is_cancelled() {
                 break AgentOutcome::Cancelled;
@@ -365,21 +424,23 @@ impl Agent {
                 break AgentOutcome::TurnLimitReached;
             }
             turns += 1;
-            ctx.events.push(AgentEvent::TurnStarted { turn: turns });
+            ctx.emit(AgentEvent::TurnStarted { turn: turns });
             let request = ChatRequest {
-                system: system_prompt(mode),
+                system: sys.clone(),
                 messages: self.transcript.clone(),
                 tools: tools_offered.clone(),
                 max_tokens: self.config.max_tokens,
             };
-            let resp = match self.provider.complete(&request, cancel) {
+            let resp = match self.provider.stream(&request, cancel, &mut |ev| {
+                (ctx.sink)(AgentStreamEvent::Stream(ev))
+            }) {
                 Ok(r) => r,
                 Err(crate::provider::ProviderError::Cancelled) => break AgentOutcome::Cancelled,
                 Err(e) => break AgentOutcome::ProviderFailed(e.to_string()),
             };
             usage.input_tokens += resp.usage.input_tokens;
             usage.output_tokens += resp.usage.output_tokens;
-            ctx.events.push(AgentEvent::ModelResponded {
+            ctx.emit(AgentEvent::ModelResponded {
                 turn: turns,
                 text: resp.text.clone(),
                 tool_calls: resp.tool_calls.len(),
@@ -416,7 +477,7 @@ impl Agent {
                 } else {
                     self.dispatch(&mut ctx, call, &resp.text, &command_tools)
                 };
-                ctx.events.push(AgentEvent::ToolExecuted {
+                ctx.emit(AgentEvent::ToolExecuted {
                     call_id: call.id.clone(),
                     name: call.name.clone(),
                     is_error,
@@ -432,7 +493,7 @@ impl Agent {
             // valid for the next request.
             self.transcript.push(ChatMessage::Tool { results });
         };
-        ctx.events.push(AgentEvent::Finished {
+        ctx.emit(AgentEvent::Finished {
             outcome: outcome.clone(),
         });
         if mode == AgentMode::Manual {
@@ -504,7 +565,7 @@ impl Agent {
                 checks_to_run: checks_to_run.clone(),
                 preview: preview.clone(),
             });
-            ctx.events.push(AgentEvent::PlanStepRecorded {
+            ctx.emit(AgentEvent::PlanStepRecorded {
                 step: ctx.plan.len(),
                 command: call.name.clone(),
             });
@@ -578,7 +639,7 @@ impl Agent {
                     "not applied: stale revision (your view is revision {observed}, the project is at {current}); refresh with get_design_summary and re-plan"
                 ),
             };
-            ctx.events.push(AgentEvent::CommandRejected {
+            ctx.emit(AgentEvent::CommandRejected {
                 call_id: call_id.into(),
                 error: why.clone(),
             });
@@ -598,7 +659,7 @@ impl Agent {
                     .map(|e| e.to_string())
                     .unwrap_or_default()
             );
-            ctx.events.push(AgentEvent::CommandRejected {
+            ctx.emit(AgentEvent::CommandRejected {
                 call_id: call_id.into(),
                 error: why.clone(),
             });
@@ -618,7 +679,7 @@ impl Agent {
         let approval = match pre_authorized {
             Some(a) => Some(a),
             None => {
-                ctx.events.push(AgentEvent::ApprovalRequested {
+                ctx.emit(AgentEvent::ApprovalRequested {
                     call_id: call_id.into(),
                     command: command.name(),
                     class,
@@ -639,7 +700,7 @@ impl Agent {
             let why = format!(
                 "not applied: the user did not approve this {class:?} operation; do not retry it unchanged"
             );
-            ctx.events.push(AgentEvent::ApprovalDenied {
+            ctx.emit(AgentEvent::ApprovalDenied {
                 call_id: call_id.into(),
                 reason: why.clone(),
             });
@@ -660,7 +721,7 @@ impl Agent {
         });
         if response.accepted {
             self.mark_observed(ctx.engine);
-            ctx.events.push(AgentEvent::CommandApplied {
+            ctx.emit(AgentEvent::CommandApplied {
                 call_id: call_id.into(),
                 op_id: response.op_id.clone(),
                 revision_after: response.revision_after,
@@ -670,7 +731,7 @@ impl Agent {
                 // Our view is outdated; force a refresh before the next mutation.
                 self.observed = None;
             }
-            ctx.events.push(AgentEvent::CommandRejected {
+            ctx.emit(AgentEvent::CommandRejected {
                 call_id: call_id.into(),
                 error: response
                     .error
@@ -710,6 +771,7 @@ impl Agent {
             return Err("the pending plan has no steps".into());
         }
         self.mark_observed(engine);
+        let mut noop = |_| {};
         let mut ctx = Ctx {
             engine,
             approver,
@@ -718,6 +780,7 @@ impl Agent {
             plan: vec![],
             plan_sandbox: None,
             events: vec![],
+            sink: &mut noop,
         };
         for (i, step) in steps.into_iter().enumerate() {
             if cancel.is_cancelled() {

@@ -219,6 +219,17 @@ export const IPC_COMMANDS = [
   "home_suggest_folder",
   "create_project_with_brief",
   "create_sample_project",
+  "chat_list_conversations",
+  "chat_create_conversation",
+  "chat_get_conversation",
+  "chat_rename_conversation",
+  "chat_delete_conversation",
+  "chat_set_model",
+  "chat_set_mode",
+  "chat_set_lead_agent",
+  "chat_send_message",
+  "chat_stop_generation",
+  "chat_runtime_capabilities",
   ...TERMINAL_IPC,
   ...AGENT_IPC,
 ] as const;
@@ -483,6 +494,55 @@ export const api = {
   weftState: () => call<import("./agents/weft").WeftView>("weft_state"),
   // Why the session index could not be written this run (ADR-0058), or null.
   agentSessionIndexError: () => call<string | null>("agent_session_index_error"),
+  // Conversational orchestration (Phase 1-4).
+  chatListConversations: (projectId: string | null, query?: string) =>
+    call<import("./agents/chatTypes").ConversationSummary[]>("chat_list_conversations", {
+      project_id: projectId,
+      query: query ?? null,
+    }),
+  chatCreateConversation: (title?: string | null, providerId?: string | null, model?: string | null) =>
+    call<import("./agents/chatTypes").Conversation>("chat_create_conversation", {
+      title: title ?? null,
+      provider_id: providerId ?? null,
+      model: model ?? null,
+    }),
+  chatGetConversation: (id: string) =>
+    call<import("./agents/chatTypes").Conversation>("chat_get_conversation", { id }),
+  chatRenameConversation: (id: string, title: string) =>
+    call<import("./agents/chatTypes").ConversationSummary>("chat_rename_conversation", { id, title }),
+  chatDeleteConversation: (id: string) =>
+    call<void>("chat_delete_conversation", { id }),
+  chatSetModel: (id: string, providerId: string | null, model: string | null) =>
+    call<import("./agents/chatTypes").ConversationSummary>("chat_set_model", {
+      id,
+      provider_id: providerId,
+      model,
+    }),
+  chatSetMode: (id: string, mode: import("./agents/chatTypes").AgentMode) =>
+    call<import("./agents/chatTypes").ConversationSummary>("chat_set_mode", { id, mode }),
+  chatSetLeadAgent: (id: string, leadAgent: string) =>
+    call<import("./agents/chatTypes").ConversationSummary>("chat_set_lead_agent", {
+      id,
+      lead_agent: leadAgent,
+    }),
+  chatSendMessage: (
+    conversationId: string,
+    prompt: string,
+    providerId?: string | null,
+    model?: string | null,
+    mode?: import("./agents/chatTypes").AgentMode | null,
+  ) =>
+    call<import("./agents/chatTypes").ChatSendResult>("chat_send_message", {
+      conversation_id: conversationId,
+      prompt,
+      provider_id: providerId ?? null,
+      model: model ?? null,
+      mode: mode ?? null,
+    }),
+  chatStopGeneration: (conversationId: string) =>
+    call<boolean>("chat_stop_generation", { conversation_id: conversationId }),
+  chatRuntimeCapabilities: () =>
+    call<import("./agents/chatTypes").RuntimeCapabilityEntry[]>("chat_runtime_capabilities"),
 };
 
 export function describeError(e: CommandError): string {

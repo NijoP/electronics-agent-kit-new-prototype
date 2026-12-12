@@ -7,11 +7,16 @@
 // e2e/scenarios/m2-agents.json.
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
 import type { AgentSession, ToolStatus } from "../settings/aiTools";
+import type { Conversation, ConversationSummary } from "./chatTypes";
 import { AgentsWorkspace } from "./AgentsWorkspace";
 import type { WeftView } from "./weft";
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
 
 const PLAN = "agent:planner@s1";
 const LAYOUT = "agent:layout@s2";
@@ -72,9 +77,11 @@ const missing: ToolStatus = {
 
 let indexError: string | null = null;
 let calls: { cmd: string; args: Record<string, unknown> }[];
+let conversationsMap: Record<string, Conversation>;
 beforeEach(() => {
   calls = [];
   indexError = null;
+  conversationsMap = {};
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
@@ -100,6 +107,170 @@ beforeEach(() => {
         return { ...restored, id: "claude-10-1", state: "running", from_earlier_run: false, detail: "running in a terminal tab", terminal_session: 2 };
       case "weft_engineer_verdict":
         return {};
+      case "model_providers":
+        return [
+          {
+            id: "mock_nim",
+            label: "NVIDIA NIM",
+            provider: "nvidia_nim",
+            base_url: "https://integrate.api.nvidia.com/v1",
+            model: "nvidia/nemotron-3-ultra-550b-a55b",
+            needs_key: true,
+            has_key: true,
+            is_default: true,
+            extra_headers: [],
+            status: { state: "connected", detail: "Connected", checked_at: 1000, latency_ms: 120 },
+          },
+        ];
+      case "chat_runtime_capabilities":
+        return [];
+      case "chat_list_conversations": {
+        const list: ConversationSummary[] = Object.values(conversationsMap).map((c) => c.summary);
+        return list;
+      }
+      case "chat_create_conversation": {
+        const id = `conv_${Object.keys(conversationsMap).length + 1}`;
+        const conv: Conversation = {
+          summary: {
+            id,
+            title: "New engineering conversation",
+            project_id: "prj_1",
+            project_name: "Fixture board",
+            project_dir: "/p/demo",
+            provider_id: (args.provider_id as string) ?? "mock_nim",
+            model: (args.model as string) ?? "nvidia/nemotron-3-ultra-550b-a55b",
+            agent_mode: "manual",
+            lead_agent: "lead",
+            created_at_ms: 1000,
+            updated_at_ms: 1000,
+            message_count: 0,
+            active_run_id: null,
+            last_revision: 4,
+          },
+          messages: [],
+          runs: [],
+        };
+        conversationsMap[id] = conv;
+        return conv;
+      }
+      case "chat_get_conversation":
+        return conversationsMap[args.id as string];
+      case "chat_rename_conversation": {
+        const c = conversationsMap[args.id as string];
+        c.summary = { ...c.summary, title: args.title as string };
+        return c.summary;
+      }
+      case "chat_delete_conversation": {
+        delete conversationsMap[args.id as string];
+        return null;
+      }
+      case "chat_set_model": {
+        const c = conversationsMap[args.id as string];
+        c.summary = { ...c.summary, provider_id: (args.provider_id as string) ?? null, model: (args.model as string) ?? null };
+        return c.summary;
+      }
+      case "chat_set_mode": {
+        const c = conversationsMap[args.id as string];
+        c.summary = { ...c.summary, agent_mode: args.mode as "manual" | "assisted" | "autonomous" };
+        return c.summary;
+      }
+      case "chat_set_lead_agent": {
+        const c = conversationsMap[args.id as string];
+        c.summary = { ...c.summary, lead_agent: args.lead_agent as string };
+        return c.summary;
+      }
+      case "chat_send_message": {
+        const cid = args.conversation_id as string;
+        const c = conversationsMap[cid];
+        const prompt = args.prompt as string;
+        const userMsg = {
+          id: `u_${c.messages.length + 1}`,
+          role: "user" as const,
+          text: prompt,
+          timestamp_ms: 1001,
+          tool_calls: [],
+          proposal_ids: [],
+        };
+        const assistantMsg = {
+          id: `a_${c.messages.length + 2}`,
+          role: "assistant" as const,
+          text: "Checked design summary and prepared SetProjectName proposal.",
+          timestamp_ms: 1002,
+          provider_id: "mock_nim",
+          model: "nvidia/nemotron-3-ultra-550b-a55b",
+          agent_role: "lead",
+          tool_calls: [{ id: "tc1", name: "get_design_summary", is_error: false, summary: "" }],
+          proposal_ids: [101],
+          outcome: "completed",
+          revision_before: 4,
+          revision_after: 4,
+        };
+        const run = {
+          run_id: "run_1",
+          conversation_id: cid,
+          project_id: "prj_1",
+          base_revision: 4,
+          status: "completed" as const,
+          domain: "schematic",
+          tasks: [
+            {
+              id: "t1_lead",
+              title: "Schematic engineering task",
+              role: "schematic_generation",
+              write_scope: "schematic",
+              depends_on: [],
+              status: "completed" as const,
+              revision_before: 4,
+              revision_after: 4,
+            },
+          ],
+          started_at_ms: 1001,
+          finished_at_ms: 1002,
+        };
+        c.messages.push(userMsg, assistantMsg);
+        c.runs.push(run);
+        c.summary = { ...c.summary, title: prompt.slice(0, 40), message_count: c.messages.length };
+        const proposal = {
+          id: 101,
+          provider: "NVIDIA NIM",
+          outcome: { outcome: "completed" as const },
+          text: assistantMsg.text,
+          revision: 4,
+          steps: [
+            {
+              id: 201,
+              proposal_id: 101,
+              command: { type: "SetProjectName", name: "Updated Board" },
+              class: "Normal" as const,
+              checks_to_run: ["erc"],
+              preview: {
+                accepted: true,
+                op_id: "op_preview",
+                revision_before: 4,
+                revision_after: 5,
+                created: [],
+                affected: ["project"],
+                warnings: [],
+                error: null,
+                validation_note: null,
+              },
+            },
+          ],
+        };
+        return { conversation: c, message: assistantMsg, proposal, run };
+      }
+      case "ai_accept":
+        return {
+          accepted: true,
+          op_id: "op_201",
+          revision_before: 4,
+          revision_after: 5,
+          created: [],
+          affected: ["project"],
+          warnings: [],
+          error: null,
+          validation_note: null,
+        };
       default:
         throw new Error(`unmocked ${cmd}`);
     }
@@ -118,6 +289,7 @@ const inspector = () => within(screen.getByRole("complementary", { name: "Inspec
 describe("Agents workspace", () => {
   it("shows the roster, task graph, needs-you and messages from the WEFT journal only", async () => {
     mount();
+    fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     await within(screen.getByRole("region", { name: "Agents" })).findByRole("button", { name: "Agent planner (session s1)" });
     expect(roster().getByRole("button", { name: "Agent layout (session s2)" })).toBeTruthy();
     expect(roster().getByRole("button", { name: "Task Input decoupling" })).toBeTruthy();
@@ -177,6 +349,7 @@ describe("Agents workspace", () => {
 
   it("Request changes answers on the WEFT bus and discards the proposal (nothing is applied)", async () => {
     mount();
+    fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     const needs = within(await screen.findByRole("region", { name: "Needs you now" }));
     fireEvent.click(await needs.findByRole("button", { name: "Request changes" }));
     await screen.findByText(/Proposal prop-1 sent back/);
@@ -196,6 +369,33 @@ describe("Agents workspace", () => {
     mount({ active: false });
     await new Promise((r) => setTimeout(r, 50));
     expect(calls).toEqual([]);
+  });
+
+  it("supports chat-first conversation, tool execution, proposal approval, rename and delete", async () => {
+    mount();
+    const box = await screen.findByRole("textbox", { name: "Engineering instruction" });
+    fireEvent.change(box, { target: { value: "Rename project to Updated Board" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await screen.findByText(/Checked design summary and prepared SetProjectName proposal/);
+    expect(screen.getByText("get_design_summary")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Proposal 101" })).toBeTruthy();
+    expect(inspector().getByText("Schematic engineering task")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+    await screen.findByText(/Applied → revision 5/);
+    expect(calls.some((c) => c.cmd === "ai_accept" && c.args.step_id === 201)).toBe(true);
+
+    const convSection = within(screen.getByRole("region", { name: "Conversations" }));
+    fireEvent.click(convSection.getByTitle("Rename conversation"));
+    const renameInput = convSection.getByRole("textbox", { name: "Rename conversation" });
+    fireEvent.change(renameInput, { target: { value: "Power review chat" } });
+    fireEvent.click(convSection.getByRole("button", { name: "Save" }));
+    await convSection.findByText("Power review chat");
+
+    fireEvent.click(convSection.getByTitle("Delete conversation"));
+    fireEvent.click(convSection.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(Object.keys(conversationsMap)).toHaveLength(0));
   });
 });
 

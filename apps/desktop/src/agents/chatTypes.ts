@@ -1,0 +1,139 @@
+import type { AiProposal } from "../types";
+
+export type AgentMode = "manual" | "assisted" | "autonomous";
+export type MessageRole = "user" | "assistant" | "system";
+export type TaskRunStatus = "running" | "completed" | "failed" | "cancelled" | "interrupted" | "stale";
+export type OrchestratedTaskStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted"
+  | "invalidated"
+  | "blocked";
+
+export interface RuntimeCapabilities {
+  kind: "native_provider" | "external_cli";
+  installed: boolean;
+  authenticated: boolean | null;
+  can_launch: boolean;
+  can_send_message: boolean;
+  can_stream: boolean;
+  can_stop: boolean;
+  can_interrupt: boolean;
+  can_resume: boolean;
+  can_discover_model: boolean;
+  can_access_mcp: boolean;
+  permissions: string;
+}
+
+export interface RuntimeCapabilityEntry {
+  id: string;
+  label: string;
+  kind: "native_provider" | "external_cli";
+  provider_id: string | null;
+  model: string | null;
+  status_text: string;
+  capabilities: RuntimeCapabilities;
+}
+
+export interface ToolCallRecord {
+  id: string;
+  name: string;
+  is_error: boolean;
+  summary: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: MessageRole;
+  text: string;
+  timestamp_ms: number;
+  provider_id?: string | null;
+  model?: string | null;
+  agent_role?: string | null;
+  tool_calls: ToolCallRecord[];
+  proposal_ids: number[];
+  outcome?: string | null;
+  error?: string | null;
+  revision_before?: number | null;
+  revision_after?: number | null;
+}
+
+export interface OrchestratedTask {
+  id: string;
+  title: string;
+  role: string;
+  write_scope: string;
+  depends_on: string[];
+  status: OrchestratedTaskStatus;
+  assigned_model?: string | null;
+  revision_before?: number | null;
+  revision_after?: number | null;
+  summary?: string | null;
+  error?: string | null;
+}
+
+export interface TaskRunRecord {
+  run_id: string;
+  conversation_id: string;
+  project_id?: string | null;
+  base_revision: number;
+  status: TaskRunStatus;
+  domain: string;
+  tasks: OrchestratedTask[];
+  started_at_ms: number;
+  finished_at_ms?: number | null;
+  error?: string | null;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  project_dir?: string | null;
+  provider_id?: string | null;
+  model?: string | null;
+  agent_mode: AgentMode;
+  lead_agent: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+  message_count: number;
+  active_run_id?: string | null;
+  last_revision?: number | null;
+}
+
+export interface Conversation {
+  summary: ConversationSummary;
+  messages: ConversationMessage[];
+  runs: TaskRunRecord[];
+}
+
+export interface ChatSendResult {
+  conversation: Conversation;
+  message: ConversationMessage;
+  proposal: AiProposal | null;
+  run: TaskRunRecord;
+}
+
+export type ChatEventKind =
+  | { type: "run_started"; domain: string; tasks: OrchestratedTask[] }
+  | { type: "task_updated"; task: OrchestratedTask }
+  | { type: "text_delta"; text: string }
+  | { type: "thinking_delta"; text: string }
+  | { type: "tool_call_started"; id: string; name: string }
+  | { type: "tool_executed"; call_id: string; name: string; is_error: boolean }
+  | { type: "plan_step_recorded"; step: number; command: string }
+  | { type: "proposal_created"; proposal: AiProposal }
+  | { type: "run_completed"; message: ConversationMessage; conversation: Conversation }
+  | { type: "run_failed"; error: string; conversation: Conversation }
+  | { type: "run_cancelled"; conversation: Conversation };
+
+export interface ChatEventPayload {
+  conversation_id: string;
+  run_id: string;
+  project_id: string | null;
+  event: ChatEventKind;
+}

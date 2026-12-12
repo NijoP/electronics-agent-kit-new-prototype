@@ -1,0 +1,22 @@
+{
+  "name": "M3 Conversational agent orchestration",
+  "description": "End-to-end chat-first Agents workspace in a real Tauri window using a deterministic local OpenAI-compatible test provider: create conversation, select model, send request, execute read-only tool, generate and apply proposal, confirm revision increment, send follow-up, and restore conversation after reload.",
+  "steps": [
+    { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
+    { "id": "mock-prov", "do": "fixture-mock-provider", "title": "Start deterministic test provider (SETUP)", "shot": false },
+    { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "M3 Chat Fixture", "folder": "m3-chat-fixture" },
+    { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "M3 Chat Fixture", "expect": "nav[aria-label=\"Application menu\"]" },
+    { "id": "m3-open-agents", "do": "click", "title": "Open Agents workspace", "selector": "nav button[data-nav=\"agents\"]", "expect": "[role=\"region\"][aria-label=\"Agents workspace\"] textarea[aria-label=\"Engineering instruction\"]" },
+    { "id": "m3-new-chat", "do": "click", "title": "Create a new persistent conversation", "selector": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] button", "text": "+ New", "expect": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] .ag-conv-row" },
+    { "id": "m3-type-req", "do": "type", "title": "Type natural-language engineering request", "selector": "textarea[aria-label=\"Engineering instruction\"]", "value": "Inspect design and rename project to M3 Updated Board" },
+    { "id": "m3-send", "do": "click", "title": "Send request to test provider", "selector": "footer.ag-chat-composer button.primary", "text": "Send", "expect": "div.ag-proposal-card button.primary", "expectText": "Apply step", "timeout": 30000 },
+    { "id": "m3-tool", "do": "wait", "title": "Read-only tool get_design_summary executed", "selector": "ul[aria-label=\"Tool calls\"] code", "text": "get_design_summary", "shot": false },
+    { "id": "m3-apply", "do": "click", "title": "Approve and apply proposed step", "selector": "div.ag-proposal-card button.primary", "text": "Apply step", "expect": "div.ag-proposal-card p.ag-notice", "expectText": "Applied" },
+    { "id": "m3-rev", "do": "wait", "title": "Project revision incremented to r1", "selector": "header[aria-label=\"Agents context\"] .pill", "text": "r1", "shot": false },
+    { "id": "m3-followup-type", "do": "type", "title": "Type follow-up message", "selector": "textarea[aria-label=\"Engineering instruction\"]", "value": "Confirm current state" },
+    { "id": "m3-followup-send", "do": "click", "title": "Send follow-up message", "selector": "footer.ag-chat-composer button.primary", "text": "Send", "expect": "div[aria-label=\"Conversation messages\"] .ag-chat-prose p", "expectText": "Confirmed: the conversation context", "timeout": 30000 },
+    { "id": "m3-reload", "do": "reload", "title": "Reload app and verify conversation restoration", "expect": "main.home h1" },
+    { "id": "m3-reopen", "do": "click", "title": "Reopen fixture project", "selector": "button.home-row", "text": "M3", "expect": "nav[aria-label=\"Application menu\"]", "shot": false },
+    { "id": "m3-reopen-agents", "do": "click", "title": "Reopen Agents workspace and see restored conversation", "selector": "nav button[data-nav=\"agents\"]", "expect": "div[aria-label=\"Conversation messages\"] .ag-chat-prose p", "expectText": "Confirmed: the conversation context" }
+  ]
+}

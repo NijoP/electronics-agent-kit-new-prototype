@@ -71,6 +71,43 @@ impl AiState {
             .lock()
             .map_err(|_| "AI state is poisoned; restart EAK".to_string())
     }
+
+    /// Store `PlannedStep`s from an agent run as a pending `AiProposal` and return it.
+    pub fn record_plan(
+        &self,
+        provider: String,
+        outcome: AgentOutcome,
+        text: String,
+        revision: u64,
+        plan: Vec<eak_intelligence::PlannedStep>,
+    ) -> Result<AiProposal, String> {
+        let mut inner = self.lock()?;
+        inner.next_id += 1;
+        let proposal_id = inner.next_id;
+        let mut steps = vec![];
+        for p in plan {
+            inner.next_id += 1;
+            let step = AiStep {
+                id: inner.next_id,
+                proposal_id,
+                command: p.command,
+                class: p.class,
+                checks_to_run: p.checks_to_run,
+                preview: p.preview,
+            };
+            inner.steps.insert(step.id, step.clone());
+            steps.push(step);
+        }
+        inner.proposal_revision.insert(proposal_id, revision);
+        Ok(AiProposal {
+            id: proposal_id,
+            provider,
+            outcome,
+            text,
+            revision,
+            steps,
+        })
+    }
 }
 
 /// Run the agent with the configured provider profile `provider_id`.
@@ -110,32 +147,7 @@ pub fn propose_with(
         },
     );
     let run = agent.run(&mut copy, prompt, &mut DenyAll, &CancelToken::new());
-    let mut inner = ai.lock()?;
-    inner.next_id += 1;
-    let proposal_id = inner.next_id;
-    let mut steps = vec![];
-    for p in run.plan {
-        inner.next_id += 1;
-        let step = AiStep {
-            id: inner.next_id,
-            proposal_id,
-            command: p.command,
-            class: p.class,
-            checks_to_run: p.checks_to_run,
-            preview: p.preview,
-        };
-        inner.steps.insert(step.id, step.clone());
-        steps.push(step);
-    }
-    inner.proposal_revision.insert(proposal_id, revision);
-    Ok(AiProposal {
-        id: proposal_id,
-        provider: label,
-        outcome: run.outcome,
-        text: run.final_text,
-        revision,
-        steps,
-    })
+    ai.record_plan(label, run.outcome, run.final_text, revision, run.plan)
 }
 
 /// Apply a pending step as the agent, with the user's approval of exactly its class.
@@ -202,7 +214,7 @@ pub fn ai_rollback(s: &Session, ai: &AiState, op_id: &str) -> Result<CommandResp
 
 pub mod cmd {
     use super::*;
-    use tauri::State;
+    use tauri::{AppHandle, Emitter, State};
 
     #[tauri::command(async, rename_all = "snake_case")]
     pub fn ai_propose(
@@ -217,11 +229,20 @@ pub mod cmd {
 
     #[tauri::command(async, rename_all = "snake_case")]
     pub fn ai_accept(
+        app: AppHandle,
         state: State<'_, Session>,
         ai: State<'_, AiState>,
         step_id: u64,
     ) -> Result<CommandResponse, String> {
-        super::ai_accept(&state, &ai, step_id)
+        let resp = super::ai_accept(&state, &ai, step_id)?;
+        if resp.accepted {
+            if let Ok(Some(ch)) = state.with_engine(|e| {
+                crate::sync::revision_change(e, resp.revision_before, "agent", None)
+            }) {
+                let _ = app.emit(crate::sync::REVISION_EVENT, &ch);
+            }
+        }
+        Ok(resp)
     }
 
     #[tauri::command(async, rename_all = "snake_case")]
@@ -231,10 +252,19 @@ pub mod cmd {
 
     #[tauri::command(async, rename_all = "snake_case")]
     pub fn ai_rollback(
+        app: AppHandle,
         state: State<'_, Session>,
         ai: State<'_, AiState>,
         op_id: String,
     ) -> Result<CommandResponse, String> {
-        super::ai_rollback(&state, &ai, &op_id)
+        let resp = super::ai_rollback(&state, &ai, &op_id)?;
+        if resp.accepted {
+            if let Ok(Some(ch)) = state.with_engine(|e| {
+                crate::sync::revision_change(e, resp.revision_before, "agent", None)
+            }) {
+                let _ = app.emit(crate::sync::REVISION_EVENT, &ch);
+            }
+        }
+        Ok(resp)
     }
 }

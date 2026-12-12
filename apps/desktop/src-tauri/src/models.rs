@@ -601,7 +601,12 @@ impl ModelSettings {
 
     fn config(&self, id: &str) -> Result<ProviderConfig, String> {
         let p = self.profile(id)?;
-        let key = self.keys.get(id)?.filter(|k| !k.trim().is_empty());
+        let base = config_for(&p, None);
+        let key = match self.keys.get(id) {
+            Ok(k) => k.filter(|s| !s.trim().is_empty()),
+            Err(_) if !base.requires_key() => None,
+            Err(e) => return Err(e),
+        };
         Ok(config_for(&p, key))
     }
 

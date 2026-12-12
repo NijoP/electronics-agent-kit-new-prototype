@@ -1161,3 +1161,98 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn conversational_orchestration_persists_proposes_applies_and_isolates_projects() {
+    use eak_desktop::ai::{ai_accept, AiState};
+    use eak_desktop::conversations::{send_message_with_provider, ChatEventKind, ChatState};
+    use eak_intelligence::mock::{ScriptedProvider, Step};
+    use eak_intelligence::{AgentMode, ChatResponse, ToolCall};
+    use serde_json::json;
+
+    let d = tmpdir("conv-orch");
+    let conv_dir = tmpdir("conv-store");
+    let s = session();
+    create_project(&s, &path(&d), "Conv Test").unwrap();
+    let ai = AiState::default();
+    let chat = ChatState::system(Some(conv_dir.clone())).unwrap();
+
+    let conv = chat
+        .store
+        .create(
+            None,
+            Some(current_project(&s).unwrap().project.id),
+            Some("Conv Test".into()),
+            Some(path(&d)),
+            Some("mock".into()),
+            Some("mock-model".into()),
+        )
+        .unwrap();
+
+    let provider = ScriptedProvider::new(vec![
+        Step::Respond(ChatResponse::tool_calls(
+            "Inspecting design summary first.",
+            vec![ToolCall {
+                id: "tc_1".into(),
+                name: "get_design_summary".into(),
+                arguments: json!({}),
+            }],
+        )),
+        Step::Respond(ChatResponse::tool_calls(
+            "Proposing project rename.",
+            vec![ToolCall {
+                id: "tc_2".into(),
+                name: "SetProjectName".into(),
+                arguments: json!({"name": "Conv Test Renamed"}),
+            }],
+        )),
+        Step::Respond(ChatResponse::text("Proposal ready for review.")),
+    ]);
+
+    let mut events = vec![];
+    let res = send_message_with_provider(
+        &s,
+        &ai,
+        &chat,
+        &conv.summary.id,
+        "Inspect the project and rename it to Conv Test Renamed",
+        Box::new(provider),
+        Some("mock".into()),
+        Some("mock-model".into()),
+        AgentMode::Manual,
+        |ev| events.push(ev),
+    )
+    .unwrap();
+
+    assert!(events
+        .iter()
+        .any(|e| matches!(e.event, ChatEventKind::ToolExecuted { ref name, is_error: false, .. } if name == "get_design_summary")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e.event, ChatEventKind::ProposalCreated { .. })));
+    let prop = res.proposal.expect("proposal created");
+    assert_eq!(prop.steps.len(), 1);
+    assert_eq!(current_project(&s).unwrap().project.revision, 0);
+
+    let applied = ai_accept(&s, &ai, prop.steps[0].id).unwrap();
+    assert!(applied.accepted);
+    assert_eq!(applied.revision_after, 1);
+    assert_eq!(
+        current_project(&s).unwrap().project.name,
+        "Conv Test Renamed"
+    );
+
+    // Reopen store from disk -> conversation and messages survive restart
+    let restored = ChatState::system(Some(conv_dir.clone())).unwrap();
+    let loaded = restored.store.get(&conv.summary.id).unwrap();
+    assert_eq!(loaded.messages.len(), 2);
+    assert_eq!(loaded.runs.len(), 1);
+
+    // Cross-project isolation
+    let other_list = restored.store.list(Some("other_prj"), None).unwrap();
+    assert!(other_list.is_empty());
+
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&conv_dir);
+}

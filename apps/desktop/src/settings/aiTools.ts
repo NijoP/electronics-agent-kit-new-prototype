@@ -27,6 +27,7 @@ export interface ToolStatus {
   can_connect: boolean;
   can_login: boolean;
   surfaces: Surface[];
+  capabilities?: import("../agents/chatTypes").RuntimeCapabilities;
 }
 
 /** Must match `eak_agents::AgentEvent`. */

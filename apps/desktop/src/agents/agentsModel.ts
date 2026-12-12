@@ -7,6 +7,7 @@ import type { AgentSession, SessionState, ToolStatus } from "../settings/aiTools
 import type { WeftAgentView, WeftMessageView, WeftTaskStatus, WeftTaskView, WeftView } from "./weft";
 
 export type Selection =
+  | { kind: "conversation"; id: string | null }
   | { kind: "overview" }
   | { kind: "agent"; id: string }
   | { kind: "task"; id: string }
@@ -14,9 +15,15 @@ export type Selection =
   | { kind: "runtime"; id: string };
 
 export const OVERVIEW: Selection = { kind: "overview" };
+export const CHAT: Selection = { kind: "conversation", id: null };
 
-/** Stable key of a selection ("overview", "task:t1", ...). */
-export const selectionKey = (s: Selection): string => (s.kind === "overview" ? "overview" : `${s.kind}:${s.id}`);
+/** Stable key of a selection ("overview", "conversation:new", "task:t1", ...). */
+export const selectionKey = (s: Selection): string =>
+  s.kind === "overview"
+    ? "overview"
+    : s.kind === "conversation"
+      ? `conversation:${s.id ?? "new"}`
+      : `${s.kind}:${s.id}`;
 
 /** "agent:layout@s1" → "layout (session s1)"; "engineer" → "You (engineer)"; "*" → "Everyone". */
 export function who(id: string): string {
