@@ -74,7 +74,7 @@ release status); **partial** = part of it is reachable; **not implemented** = no
 
 | # | Stage | Traditional way | EAK today | Benefit, where it exists |
 |---|---|---|---|---|
-| 1 | Requirements | Notes, e-mail, a spec document | **Partial.** Project Home holds a design brief and project facts. No requirements-to-design tracing | The brief lives with the project |
+| 1 | Requirements | Notes, e-mail, a spec document | **Partial.** Project Home holds a design brief and project facts. On `main` after the rc.1 commit: a structured requirement record (each value with unit, status and source), a Requirements panel that keeps conflicting values side by side until a person resolves them, and a deterministic domain classifier that shows its evidence for and against each class. Readiness is advisory. No requirements-to-design tracing | The brief lives with the project; an agent cannot confirm a value for you |
 | 2 | Component research | Distributor sites, parametric search | **Partial.** Native library with search (local SQLite database), KiCad library folder import. MPN discovery and a CSV/JSON part-list source exist in the engine with no UI. **No live distributor connection** (the LCSC source is a slot marked not connected) | One vendor-neutral library format |
 | 3 | Datasheet verification | Reading PDFs by hand, checking pinouts and land patterns | **Partial.** Footprint checks FP-001..FP-010 and pin-to-pad checks (PP-001..) run and show in the Library panel. Datasheet references and typed specs are engine-only. EAK does **not** read a datasheet and confirm a part against it | Unverified footprints block the release check |
 | 4 | Schematic capture | Editor | **Works.** Multi-sheet capture, power ports, labels, buses, off-page connectors, annotation, groups, find, copy/paste | Agent and engineer edit the same sheet through the same commands |
@@ -115,21 +115,21 @@ Linux under Xvfb where [docs/qa/UI_EVIDENCE.md](docs/qa/UI_EVIDENCE.md) lists on
 
 | Area | Implemented | Limits |
 |---|---|---|
-| Shell | Navigation rail (Home, Schematic, PCB, 3D, Library, Agents, Checks, Manufacturing, Terminal), explorer, document tabs, command palette, Project Home with first-run tour, journey bar, Problems panel | The Agents rail item opens Model settings; there is no agent panel in the EDA workspace yet |
+| Shell | Navigation rail (Home, Schematic, PCB, 3D, Library, Agents, Checks, Manufacturing, Terminal), explorer, document tabs, command palette, Project Home with first-run tour, journey bar, Problems panel | On `main` after the rc.1 commit, the Agents rail item opens the Agents workspace (roster, tasks, sessions, activity; durable sessions). In rc.1 it opens Model settings |
 | Schematic | Multi-sheet capture, library-drawn symbols, place tools, annotate, groups, net-label rename | Schematic PDF fonts are not embedded |
 | ERC | Rule set above, per-rule enable and severity, CSV/JSON export of findings | Not every electrical rule exists; see the report's `not_implemented` |
 | Schematic → PCB | Update PCB with an ECO preview, partial apply, undo | |
 | PCB | Outline with arcs, footprints, tracks, arc tracks, vias, zones, planes, keep-outs, cut-outs, text, dimensions, layer manager | Keep-outs, cut-outs and dimensions can be drawn and deleted but not selected or edited. The route tool draws no arc corners |
 | Routing | Interactive routing with push-and-shove; auto-route and rip-up/re-route | No complete multilayer autorouter. Released autorouter: no via or layer-transition routing |
-| DRC and rules | Rule configuration, clearance matrix, net-pair rules, real-time DRC, zone fill, stitching, dead-copper removal | Incomplete rule coverage; UNKNOWN is shown, never PASS |
+| DRC and rules | Rule configuration, clearance matrix, net-pair rules, real-time DRC, zone fill, stitching, dead-copper removal; on `main` after rc.1: via current (DRC-027) and DC voltage drop on the routed copper (DRC-028) | Incomplete rule coverage; UNKNOWN is shown, never PASS. Voltage drop on a poured net is UNKNOWN |
 | Stack-up | 2-16 layers, via spans, editable stack-up, plane fills | Stack-up impedance estimates (IPC-2141A) and schema v8 fields for differential pairs and target impedance are on `main` after the rc.1 commit, as engine and data-model work; they report UNKNOWN on missing input |
 | Library | Native library with scopes, symbol and footprint editors, personal-library component create/edit, KiCad library folder import, database search, footprint and pin-to-pad verification | MPN discovery, datasheet specs, library export/import, part-list sources: engine only. No distributor connection |
 | Manufacturing | Gerber, drill, BOM, placement, netlists, PDF/SVG, release check, revision-bound packaging | Always DRAFT. Gerber/drill read-back runs only in CI |
 | 3D | 3D document view, presets, orthographic, measure, cross-probe | Arc tracks drawn straight; cut-outs ignored |
 | Simulation | ngspice netlist simulation | Needs ngspice installed |
 | Terminal | Spaces bound to projects, tabs, split panes, agent detection | |
-| Agent harness | `eak` CLI, `eak-mcp` server, engineering gates (PASS/FAIL/UNKNOWN/NOT_RUN), task graph and journal, propose mode, WEFT agent-to-agent orchestration over CLI and MCP | The in-app WEFT activity view is finished but not merged |
-| AI tools | Settings › AI tools detects Claude Code and Codex, starts sessions in propose mode, live log, Restart | **Tested only against fake binaries**, never a real installed Claude Code or Codex. No OpenCode or Gemini adapters. Restart starts a fresh session. Reached only from rail › Preferences while a project is open (known bug) |
+| Agent harness | `eak` CLI, `eak-mcp` server, engineering gates (PASS/FAIL/UNKNOWN/NOT_RUN), task graph and journal, propose mode, WEFT agent-to-agent orchestration over CLI and MCP | The WEFT activity view is merged on `main` after rc.1 (CI-verified); no agent has driven a full task through it |
+| AI tools | Settings › AI tools detects Claude Code and Codex, starts sessions in propose mode, live log, Restart | **Tested only against fake binaries**, never a real installed Claude Code or Codex. OpenCode, Gemini CLI and Kimi Code are detected only (no session adapter; Gemini and Kimi sign-in show as unknown). Restart starts a fresh session. Reached only from rail › Preferences while a project is open (known bug) |
 
 Other limits: nothing is code-signed or notarized; no Linux arm64 or Windows arm64 build; no netlist
 import; nothing has been tested on real hardware.
@@ -389,9 +389,9 @@ Guides: [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md),
 | State | Items |
 |---|---|
 | Completed and CI-verified | EDA workspace (schematic, PCB, ERC/DRC, library, outputs, 3D); v2 shell and Project Home; propose mode and proposal review; footprint and pin-to-pad verification; release integrity; KiCad library folder import |
-| Partial | AI tool adapters (fake-binary tests only); WEFT orchestration (CLI/MCP only); part model, MPN discovery, datasheet specs and part sources (engine only) |
-| Active development | Multilayer autorouter on the real stack-up; differential pairs and stack-up impedance; engineering verification engines; WEFT activity view. None is complete, and none is marked complete until its acceptance tests pass |
-| Planned | Signed and notarized installers; netlist import; live distributor sources; an in-app agent panel; arm64 Linux and Windows builds |
+| Partial | AI tool adapters (fake-binary tests only); Agents workspace (CI and real-window verified) and WEFT activity view (CI-verified), with no real agent run; requirement record, intake panel and domain classifier (readiness advisory); part model, MPN discovery, datasheet specs and part sources (engine only) |
+| Active development | Multilayer autorouter: reference planes and split-plane routing (open PRs), pair-aware layer choice; engineering verification engines (voltage drop on pours, PDN); versioned rule registry and domain overlays; role-driven component search. None is complete, and none is marked complete until its acceptance tests pass. Goal-by-goal state: [ROADMAP_EXECUTION.md](ROADMAP_EXECUTION.md) |
+| Planned | Signed and notarized installers; netlist import; live distributor sources; arm64 Linux and Windows builds |
 | Not started | A fabricated, measured board from EAK output |
 
 Detail: [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md).
