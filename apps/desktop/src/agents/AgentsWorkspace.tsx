@@ -274,8 +274,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   }, []);
 
   const refresh = useCallback(async () => {
-    await Promise.all([loadProject(), loadSessions(), loadConversations(), loadProvidersAndCaps()]);
-  }, [loadProject, loadSessions, loadConversations, loadProvidersAndCaps]);
+    await Promise.all([loadProject(), loadSessions(), loadConversations()]);
+  }, [loadProject, loadSessions, loadConversations]);
 
   // Listen to real-time streaming and orchestration events from eak://chat-event
   useEffect(() => {
@@ -385,8 +385,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     if (active && !probed) {
       setProbed(true);
       void probe();
+      void loadProvidersAndCaps();
     }
-  }, [active, probed, probe]);
+  }, [active, probed, probe, loadProvidersAndCaps]);
 
   const selSession = sel.kind === "session" ? (sessions.find((s) => s.id === sel.id) ?? null) : null;
   const selSessionId = selSession?.id ?? null;

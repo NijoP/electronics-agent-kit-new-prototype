@@ -295,6 +295,11 @@ impl Sessions {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: headless sessions stay headless on Windows.
+        }
         for (k, v) in &start.plan.env {
             cmd.env(k, v);
         }
