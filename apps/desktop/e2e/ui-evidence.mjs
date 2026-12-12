@@ -592,7 +592,7 @@ const handlers = {
     const baseUrl = `http://127.0.0.1:${port}/v1`;
     const savedProv = await ipc("model_save_provider", {
       profile: {
-        id: s.id ?? null,
+        id: null,
         label: s.label ?? "Test OpenAI Server",
         provider: "openai-compatible",
         kind: "open_ai_compatible",
