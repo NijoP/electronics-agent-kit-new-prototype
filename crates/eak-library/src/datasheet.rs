@@ -267,7 +267,7 @@ impl State {
 
 enum Row {
     /// Not a table row: no number in it.
-    NotARow,
+    NotTabular,
     Skip(String),
     Values {
         vals: Vec<(Option<Statistic>, f64)>,
@@ -292,7 +292,7 @@ fn read_row(line: &str, st: &State) -> Row {
         .map(|(i, _)| i)
         .collect();
     if numeric.is_empty() || cs.len() < 2 {
-        return Row::NotARow;
+        return Row::NotTabular;
     }
     let Some(class) = st.class else {
         return Row::Skip("outside a recognised section, so the limit class is unknown".into());
@@ -456,7 +456,7 @@ pub fn extract(text: &str, meta: &DocumentMeta) -> Result<DatasheetExtraction, S
                 }
             }
             match read_row(line, &st) {
-                Row::NotARow => {}
+                Row::NotTabular => {}
                 Row::Skip(why) => {
                     if out.skipped.len() < MAX_SKIPPED {
                         out.skipped.push(SkippedRow {
