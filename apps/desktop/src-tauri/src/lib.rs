@@ -1508,6 +1508,8 @@ pub const IPC_COMMANDS: [&str; 121] = [
     "project_file_create",
     "project_file_rename",
     "project_file_delete",
+    "project_file_write_bytes",
+    "project_file_read_data_url",
     "project_git_status",
     "model_catalog",
     "model_set_default",
@@ -1532,6 +1534,8 @@ pub const IPC_COMMANDS: [&str; 121] = [
     "chat_send_message",
     "chat_stop_generation",
     "chat_runtime_capabilities",
+    "project_memory_get",
+    "project_memory_save",
 ];
 
 /// Tauri command wrappers: argument decoding only, no logic.
@@ -2051,6 +2055,8 @@ pub fn run() {
             workspace::cmd::project_file_create,
             workspace::cmd::project_file_rename,
             workspace::cmd::project_file_delete,
+            workspace::cmd::project_file_write_bytes,
+            workspace::cmd::project_file_read_data_url,
             workspace::cmd::project_git_status,
             terminal::cmd::terminal_overview,
             terminal::cmd::terminal_shells,
@@ -2101,6 +2107,8 @@ pub fn run() {
             conversations::cmd::chat_send_message,
             conversations::cmd::chat_stop_generation,
             conversations::cmd::chat_runtime_capabilities,
+            conversations::cmd::project_memory_get,
+            conversations::cmd::project_memory_save,
         ])
         .build(tauri::generate_context!())
         .expect("EAK desktop failed to start")

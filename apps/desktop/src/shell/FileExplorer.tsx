@@ -50,6 +50,8 @@ export function FileExplorer({ projectId, rootLabel, cwd, onCwd, revision, onOpe
   const [git, setGit] = useState<GitStatus | null>(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
+  const uploadFilesRef = useRef<HTMLInputElement>(null);
+  const uploadFolderRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
     async (dir: string) => {
@@ -209,6 +211,33 @@ export function FileExplorer({ projectId, rootLabel, cwd, onCwd, revision, onOpe
     e.preventDefault();
   };
 
+  const targetDir = (entry: FileEntry | null = selectedEntry) =>
+    entry ? (entry.is_dir ? entry.rel : parentOf(entry.rel)) : "";
+
+  const uploadList = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseDir = targetDir();
+    setBusy(true);
+    let count = 0;
+    try {
+      for (const file of Array.from(files)) {
+        const relName = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        const cleanRel = relName.replace(/^\/+/, "");
+        const dest = joinRel(baseDir, cleanRel);
+        const buf = new Uint8Array(await file.arrayBuffer());
+        await api.projectFileWriteBytes(projectId, dest, Array.from(buf));
+        count += 1;
+      }
+      setError(null);
+      notify(`Uploaded ${count} file${count === 1 ? "" : "s"}`);
+      await reload();
+    } catch (e) {
+      setError(String(e).replace(/^Error: /, ""));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const collapseAll = () => setExpanded(new Set());
   const protectedWhy = selectedEntry?.protected ? OWNED : undefined;
   const noSel = selectedEntry ? undefined : "Select a file or folder first";
@@ -229,10 +258,35 @@ export function FileExplorer({ projectId, rootLabel, cwd, onCwd, revision, onOpe
       <div className="explorer-actions" role="toolbar" aria-label="Explorer actions">
         <button type="button" onClick={() => startNew("new-file")} title="New file in the selected folder">New file</button>
         <button type="button" onClick={() => startNew("new-folder")} title="New folder in the selected folder">New folder</button>
+        <button type="button" onClick={() => uploadFilesRef.current?.click()} disabled={busy} title="Upload PDFs, images, datasheets, or code files">Upload</button>
+        <button type="button" onClick={() => uploadFolderRef.current?.click()} disabled={busy} title="Upload a folder into the project">Upload folder</button>
         <button type="button" onClick={() => startRename()} disabled={!selectedEntry || selectedEntry.protected} title={noSel ?? protectedWhy ?? "Rename (F2)"}>Rename</button>
         <button type="button" onClick={() => void remove()} disabled={!selectedEntry || selectedEntry.protected || busy} title={noSel ?? protectedWhy ?? "Delete (Del)"}>Delete</button>
         <button type="button" onClick={() => void reload()} title="Reload the folder from disk">Refresh</button>
         <button type="button" onClick={collapseAll} disabled={expanded.size === 0} title={expanded.size === 0 ? "No folder is expanded" : "Collapse all folders"}>Collapse all</button>
+        <input
+          ref={uploadFilesRef}
+          type="file"
+          multiple
+          hidden
+          aria-hidden="true"
+          onChange={(e) => {
+            void uploadList(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={uploadFolderRef}
+          type="file"
+          multiple
+          hidden
+          aria-hidden="true"
+          {...({ webkitdirectory: "" } as Record<string, string>)}
+          onChange={(e) => {
+            void uploadList(e.target.files);
+            e.target.value = "";
+          }}
+        />
       </div>
       {form && (
         <form

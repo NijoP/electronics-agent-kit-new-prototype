@@ -151,3 +151,22 @@ export interface ChatEventPayload {
   project_id: string | null;
   event: ChatEventKind;
 }
+
+export interface ProjectMemory {
+  project_id: string;
+  objectives: string;
+  requirements: string[];
+  decisions: string[];
+  progress: string[];
+  key_files: string[];
+  notes: string;
+  updated_at_ms: number;
+}
+
+export interface ChatAttachment {
+  name: string;
+  relPath?: string;
+  size: number;
+  mimeType: string;
+  textPreview?: string;
+}

@@ -57,10 +57,12 @@ import {
 import { ConversationPanel, TASK_TONE_MAP, type StreamingState } from "./ConversationPanel";
 import type {
   AgentMode,
+  ChatAttachment,
   ChatEventPayload,
   Conversation,
   ConversationSummary,
   OrchestratedTask,
+  ProjectMemory,
   RuntimeCapabilityEntry,
 } from "./chatTypes";
 import type { WeftMessageView, WeftView } from "./weft";
@@ -152,7 +154,30 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     domain: null,
   });
   const [selectedOrchTask, setSelectedOrchTask] = useState<OrchestratedTask | null>(null);
+  const [projectMemory, setProjectMemory] = useState<ProjectMemory | null>(null);
+  const [memObjectives, setMemObjectives] = useState("");
+  const [memNotes, setMemNotes] = useState("");
+  const [memSaving, setMemSaving] = useState(false);
   const prevProviderModelsRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!projectId) {
+      setProjectMemory(null);
+      setMemObjectives("");
+      setMemNotes("");
+      return;
+    }
+    api
+      .projectMemoryGet(projectId)
+      .then((m) => {
+        setProjectMemory(m);
+        setMemObjectives(m.objectives ?? "");
+        setMemNotes(m.notes ?? "");
+      })
+      .catch(() => {
+        setProjectMemory(null);
+      });
+  }, [projectId]);
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -658,9 +683,73 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   };
 
-  const handleSendChat = async (text: string) => {
+  const handleAttachFiles = async (files: FileList | File[]): Promise<ChatAttachment[]> => {
+    if (!projectId) return [];
+    const added: ChatAttachment[] = [];
+    for (const file of Array.from(files)) {
+      const relName = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replace(/^\/+/, "");
+      const dest = `attachments/${relName}`;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      await api.projectFileWriteBytes(projectId, dest, Array.from(buf));
+      let textPreview: string | undefined;
+      if (/^(text\/|application\/(json|xml|javascript|typescript|x-yaml))/.test(file.type) || /\.(md|txt|json|yaml|yml|csv|ts|tsx|rs|c|cpp|h|hpp|py|kicad_.*|toml|ini|cfg)$/i.test(file.name)) {
+        try {
+          const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf.slice(0, 8192));
+          textPreview = decoded.length > 4000 ? `${decoded.slice(0, 4000)}\n...[truncated]` : decoded;
+        } catch {
+          /* binary */
+        }
+      }
+      added.push({
+        name: file.name,
+        relPath: dest,
+        size: file.size,
+        mimeType: file.type || "application/octet-stream",
+        textPreview,
+      });
+    }
+    return added;
+  };
+
+  const handleSaveMemory = async () => {
+    if (!projectId) return;
+    setMemSaving(true);
+    try {
+      const base: ProjectMemory = projectMemory ?? {
+        project_id: projectId,
+        objectives: "",
+        requirements: [],
+        decisions: [],
+        progress: [],
+        key_files: [],
+        notes: "",
+        updated_at_ms: 0,
+      };
+      const saved = await api.projectMemorySave({
+        ...base,
+        objectives: memObjectives,
+        notes: memNotes,
+      });
+      setProjectMemory(saved);
+      setNotice({ ok: true, text: "Project memory saved" });
+    } catch (e) {
+      setChatError(message(e));
+    } finally {
+      setMemSaving(false);
+    }
+  };
+
+  const handleSendChat = async (text: string, attachments?: ChatAttachment[]) => {
     setChatError(null);
     setSelectedOrchTask(null);
+    let promptText = text;
+    if (attachments && attachments.length > 0) {
+      const attLines = attachments.map((a) => {
+        const header = `- ${a.relPath || a.name} (${a.mimeType}, ${a.size} bytes)`;
+        return a.textPreview ? `${header}\n\`\`\`\n${a.textPreview}\n\`\`\`` : `${header} — use read_project_file to inspect`;
+      });
+      promptText = `${text}\n\n[Attached project files]\n${attLines.join("\n")}`;
+    }
     let convId = activeConv?.summary.id ?? (sel.kind === "conversation" ? sel.id : null);
     try {
       if (!convId) {
@@ -676,7 +765,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       setStreaming({ active: true, text: "", thinking: "", activeTools: [], timeline: [], tasks: [], domain: null });
       const res = await api.chatSendMessage(
         convId,
-        text,
+        promptText,
         selectedProviderId || null,
         selectedModel.trim() || null,
         selectedMode,
@@ -839,6 +928,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       return (
         <ConversationPanel
           conversation={activeConv}
+          projectId={projectId}
           projectName={projectName}
           projectRevision={revision}
           providers={providers}
@@ -856,6 +946,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           onSelectLeadAgent={(r) => void handleSelectLeadAgent(r)}
           onSelectMode={(m) => void handleSelectMode(m)}
           onOpenModelSettings={openModelSettings}
+          onAttachFiles={handleAttachFiles}
           onSend={handleSendChat}
           onStop={handleStopChat}
           onRetry={handleRetryChat}
@@ -1174,37 +1265,70 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       );
       return (
         <>
+          {projectId && (
+            <section className="ag-memory-panel" aria-label="Project memory">
+              <h3>Project memory</h3>
+              <label className="ag-mem-field">
+                <span className="muted">Objectives</span>
+                <textarea
+                  rows={2}
+                  value={memObjectives}
+                  placeholder="Board target, MCU, rails, form factor…"
+                  onChange={(e) => setMemObjectives(e.target.value)}
+                />
+              </label>
+              <label className="ag-mem-field">
+                <span className="muted">Decisions &amp; notes</span>
+                <textarea
+                  rows={2}
+                  value={memNotes}
+                  placeholder="Key engineering decisions, stackup, constraints…"
+                  onChange={(e) => setMemNotes(e.target.value)}
+                />
+              </label>
+              <div className="ag-actions">
+                <button type="button" disabled={memSaving} onClick={() => void handleSaveMemory()}>
+                  {memSaving ? "Saving…" : "Save memory"}
+                </button>
+              </div>
+              {projectMemory && projectMemory.progress.length > 0 && (
+                <ul className="ag-mem-progress">
+                  {projectMemory.progress.slice(-4).map((item, idx) => (
+                    <li key={idx} className="muted">• {item}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <h3>Execution</h3>
           <Facts
             rows={[
               ["Project", projectName ? `${projectName} (r${revision ?? 0})` : "None open"],
-              ["Provider", activeProv ? `${activeProv.label} (${activeProv.status.state})` : "None configured"],
               ["Model", selectedModel || activeProv?.model || "—"],
-              ["Lead agent", selectedLeadAgent],
               ["Mode", selectedMode],
               ["Pending approvals", String(pendingPropCount + queue.length)],
-              ["Conflicts", String(conflicts.length)],
+              ...(conflicts.length > 0 ? [["Conflicts", String(conflicts.length)] as [string, string]] : []),
             ]}
           />
-          <h3>Task graph</h3>
-          {displayTasks.length === 0 ? (
-            <p className="muted">No orchestrated tasks in this conversation yet.</p>
-          ) : (
-            <ul className="ag-list" aria-label="Orchestrated task graph">
-              {displayTasks.map((t) => (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    className={selectedOrchTask?.id === t.id ? "ag-row on" : "ag-row"}
-                    onClick={() => setSelectedOrchTask(t)}
-                    title={`${t.role} · write scope: ${t.write_scope}`}
-                  >
-                    <span>{t.title}</span>
-                    <Pill tone={TASK_TONE_MAP[t.status]}>{t.status}</Pill>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          {displayTasks.length > 0 && (
+            <>
+              <h3>Task graph</h3>
+              <ul className="ag-list" aria-label="Orchestrated task graph">
+                {displayTasks.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      className={selectedOrchTask?.id === t.id ? "ag-row on" : "ag-row"}
+                      onClick={() => setSelectedOrchTask(t)}
+                      title={`${t.role} · write scope: ${t.write_scope}`}
+                    >
+                      <span>{t.title}</span>
+                      <Pill tone={TASK_TONE_MAP[t.status]}>{t.status}</Pill>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           {selectedOrchTask && (
             <div className="ag-block">
@@ -1222,26 +1346,23 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               {selectedOrchTask.error && <p className="ag-notice bad">{selectedOrchTask.error}</p>}
             </div>
           )}
-          <h3>Runtimes &amp; capabilities</h3>
-          {capabilities.length === 0 ? (
-            <p className="muted">No runtimes probed yet.</p>
-          ) : (
-            <ul className="ag-list" aria-label="Runtime capabilities">
-              {capabilities.map((c) => (
-                <li key={c.id} className="ag-cap-row">
-                  <div className="ag-cap-head">
-                    <span>{c.label}</span>
-                    <span className="muted">{c.status_text}</span>
-                  </div>
-                  <div className="muted ag-cap-flags">
-                    {c.kind === "native_provider"
-                      ? `stream:${c.capabilities.can_stream ? "yes" : "no"} · multi-turn:${c.capabilities.can_send_message ? "yes" : "no"} · stop:${c.capabilities.can_stop ? "yes" : "no"}`
-                      : `installed:${c.capabilities.installed ? "yes" : "no"} · mcp:${c.capabilities.can_access_mcp ? "yes" : "no"} · send:no`}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <details className="ag-inspector-more">
+            <summary className="muted">Runtimes &amp; capabilities ({capabilities.length})</summary>
+            {capabilities.length === 0 ? (
+              <p className="muted">No runtimes probed yet.</p>
+            ) : (
+              <ul className="ag-list" aria-label="Runtime capabilities">
+                {capabilities.map((c) => (
+                  <li key={c.id} className="ag-cap-row">
+                    <div className="ag-cap-head">
+                      <span>{c.label}</span>
+                      <span className="muted">{c.status_text}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
         </>
       );
     }
@@ -1380,8 +1501,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             r{revision}
           </Pill>
         )}
-        {weft && <span className="muted">WEFT journal: {weft.entries} entr{weft.entries === 1 ? "y" : "ies"}</span>}
-        <span className="muted">App-started sessions: propose mode</span>
+        {weft && weft.entries > 0 && (
+          <span className="muted">WEFT journal: {weft.entries} entr{weft.entries === 1 ? "y" : "ies"}</span>
+        )}
         <span className="spacer" />
         <button type="button" disabled={off} title="Read the journals and sessions again now" onClick={() => void refresh()}>
           Refresh
@@ -1542,8 +1664,20 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               </ul>
             )}
           </section>
-          <input ref={filterRef} type="search" className="ag-filter" aria-label="Filter agents, tasks and sessions" placeholder="Filter  (/)" value={filter} onChange={(e) => setFilter(e.target.value)} />
-          {row(OVERVIEW, <span>Overview</span>, "Overview")}
+          <details
+            className="ag-roster-more"
+            open={
+              needs.length > 0 ||
+              agents.length > 0 ||
+              tasks.length > 0 ||
+              shownSessions.length > 0 ||
+              Boolean(indexError) ||
+              sel.kind !== "conversation"
+            }
+          >
+            <summary className="muted">Runtimes &amp; WEFT ({runtimes.length})</summary>
+            <input ref={filterRef} type="search" className="ag-filter" aria-label="Filter agents, tasks and sessions" placeholder="Filter  (/)" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            {row(OVERVIEW, <span>Overview</span>, "Overview")}
           <section aria-label="Needs you">
             <h3>
               Needs you <span className="count">{needs.length}</span>
@@ -1667,6 +1801,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               ))}
             </ul>
           </section>
+          </details>
         </nav>
         <main className="ag-surface" aria-label="Work surface" data-selection={selectionKey(sel)}>
           {surfaceFor()}

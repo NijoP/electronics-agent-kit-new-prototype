@@ -128,6 +128,23 @@ beforeEach(() => {
         ];
       case "chat_runtime_capabilities":
         return [];
+      case "project_memory_get":
+        return {
+          project_id: String(args.project_id ?? "prj_1"),
+          objectives: "STM32 dev board",
+          requirements: [],
+          decisions: [],
+          progress: [],
+          key_files: [],
+          notes: "",
+          updated_at_ms: 0,
+        };
+      case "project_memory_save":
+        return args.memory;
+      case "project_file_write_bytes":
+        return { rel: String(args.rel), name: "file", is_dir: false, size: 0, protected: false, role: "other", modified_ms: null };
+      case "project_file_read_data_url":
+        return "data:text/plain;base64,";
       case "chat_list_conversations": {
         const list: ConversationSummary[] = Object.values(conversationsMap).map((c) => c.summary);
         return list;

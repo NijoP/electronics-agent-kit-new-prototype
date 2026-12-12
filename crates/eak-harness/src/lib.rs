@@ -33,6 +33,7 @@ pub mod engineering;
 pub mod intel;
 pub mod knowledge;
 pub mod mcp;
+pub mod memory;
 pub mod proposal;
 pub mod rework;
 pub mod route;

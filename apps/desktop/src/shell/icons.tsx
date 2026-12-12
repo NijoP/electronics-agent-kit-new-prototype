@@ -27,5 +27,6 @@ export const Icons = {
   // Navigation rail areas (v2 shell): a bench outline, a probe tip on a pin, a prompt in a frame.
   home: svg(<><path d="M4 11l8-6.5 8 6.5" /><path d="M6 9.5V19.5h12V9.5" /><path d="M10 19.5v-5h4v5" /></>),
   checks: svg(<><path d="M5 19l5.5-5.5" /><path d="M10.5 13.5l2-2 3 3-2 2z" /><path d="M14 10l4.5-4.5" /><circle cx="19" cy="5" r="1.2" /><path d="M4 7.5l1.5 1.5L8.5 6" /></>),
+  files: svg(<><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H10l2 2h6.5A1.5 1.5 0 0 1 20 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" /></>),
   terminal: svg(<><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4" /></>),
 };

@@ -441,6 +441,121 @@ pub fn project_file_create(
     })
 }
 
+/// Write or upload a file (e.g., PDF, image, datasheet, source/config) inside the project
+/// folder. Refuses engine-owned paths and caps uploads at 25 MiB.
+pub fn project_file_write_bytes(
+    s: &Session,
+    project_id: &str,
+    rel: &str,
+    bytes: Vec<u8>,
+) -> Result<FileEntry, String> {
+    const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("uploaded file exceeds the 25 MiB limit".into());
+    }
+    let root = active_dir(s, project_id)?;
+    let parts = components(rel)?;
+    let Some(name) = parts.last() else {
+        return Err("invalid file path".into());
+    };
+    if let Some(why) = bad_name(name) {
+        return Err(why);
+    }
+    for end in 1..=parts.len() {
+        if is_protected(&root, &parts[..end]) {
+            return Err(format!(
+                "{rel:?} is owned by the EAK engine; change the design through its commands, not the file"
+            ));
+        }
+    }
+    let mut dir = root.clone();
+    for seg in &parts[..parts.len() - 1] {
+        if let Some(why) = bad_name(seg) {
+            return Err(why);
+        }
+        dir.push(seg);
+        if !dir.exists() {
+            fs::create_dir(&dir).map_err(|e| format!("cannot create parent folder: {e}"))?;
+        } else if !dir.is_dir() {
+            return Err("a parent path segment is not a folder".into());
+        }
+    }
+    let path = dir.join(name);
+    fs::write(&path, &bytes).map_err(|e| format!("cannot write {rel:?}: {e}"))?;
+    let size = bytes.len() as u64;
+    Ok(FileEntry {
+        rel: parts.join("/"),
+        is_dir: false,
+        size,
+        protected: false,
+        role: role_of("folder", name, false),
+        modified_ms: None,
+        name: name.clone(),
+    })
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Read an image or PDF file as a `data:<mime>;base64,...` URL for in-app preview.
+pub fn project_file_read_data_url(
+    s: &Session,
+    project_id: &str,
+    rel: &str,
+) -> Result<String, String> {
+    const MAX_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+    let root = active_dir(s, project_id)?;
+    let parts = components(rel)?;
+    if parts.is_empty() {
+        return Err("choose a file, not the project folder".into());
+    }
+    let path = resolve(&root, &parts)?;
+    let meta = fs::metadata(&path).map_err(|e| format!("cannot open {rel:?}: {e}"))?;
+    if meta.is_dir() {
+        return Err(format!("{rel:?} is a folder"));
+    }
+    if meta.len() > MAX_PREVIEW_BYTES {
+        return Err("file is larger than the 8 MiB in-app preview limit".into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    };
+    let bytes = fs::read(&path).map_err(|e| format!("cannot read {rel:?}: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
 /// Rename or move within the project. Never overwrites.
 pub fn project_file_rename(
     s: &Session,
@@ -657,5 +772,24 @@ pub mod cmd {
         recursive: bool,
     ) -> Result<(), String> {
         super::project_file_delete(&state, &project_id, &rel, recursive)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn project_file_write_bytes(
+        state: State<'_, Session>,
+        project_id: String,
+        rel: String,
+        bytes: Vec<u8>,
+    ) -> Result<FileEntry, String> {
+        super::project_file_write_bytes(&state, &project_id, &rel, bytes)
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn project_file_read_data_url(
+        state: State<'_, Session>,
+        project_id: String,
+        rel: String,
+    ) -> Result<String, String> {
+        super::project_file_read_data_url(&state, &project_id, &rel)
     }
 }
