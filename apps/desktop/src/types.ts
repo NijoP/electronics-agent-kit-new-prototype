@@ -241,6 +241,31 @@ export interface BomApproval {
   line: BomLineSnapshot;
 }
 
+/** The derived decision state of one BOM line (ADR-0063): only `approved` counts as approved. */
+export type ApprovalState =
+  | { state: "unapproved" }
+  | { state: "approved" }
+  | { state: "rejected" }
+  | { state: "stale"; decision: BomDecision; changed: string[] }
+  | { state: "orphaned" };
+
+export interface LineApproval {
+  component_id: string;
+  value: string;
+  /** The line as it is now; null for a decision whose line is gone. */
+  line: BomLineSnapshot | null;
+  state: ApprovalState;
+  record: BomApproval | null;
+}
+
+/** The `bom_approvals` IPC (read-only; decisions go through `execute_command`). */
+export interface BomApprovalsView {
+  revision: number;
+  lines: LineApproval[];
+  all_approved: boolean;
+  orphaned: number;
+}
+
 /** Canonical EAK-IR project (fields the shell renders). */
 export interface Project {
   /** Design rules and net declarations; absent only in fixtures that predate them. */
