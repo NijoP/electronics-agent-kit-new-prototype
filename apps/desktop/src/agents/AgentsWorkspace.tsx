@@ -161,6 +161,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const prevProviderModelsRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
+    if (!active) return;
     if (!projectId) {
       setProjectMemory(null);
       setMemObjectives("");
@@ -177,7 +178,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       .catch(() => {
         setProjectMemory(null);
       });
-  }, [projectId]);
+  }, [active, projectId]);
 
   const loadProject = useCallback(async () => {
     if (!projectId) {

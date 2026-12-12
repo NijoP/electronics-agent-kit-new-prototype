@@ -390,7 +390,7 @@ impl Agent {
             specs.push(ToolSpec {
                 name: "list_project_files".into(),
                 description: "List files and folders inside the active project directory (read-only).".into(),
-                parameters: serde_json::json!({
+                input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "subdir": {
@@ -403,7 +403,7 @@ impl Agent {
             specs.push(ToolSpec {
                 name: "read_project_file".into(),
                 description: "Read a text/config/code/markdown/JSON/CSV file or inspect metadata/text of a PDF/document inside the active project directory (read-only).".into(),
-                parameters: serde_json::json!({
+                input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "path": {

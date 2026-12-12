@@ -99,12 +99,12 @@
 .ag-steps-group > summary { cursor: pointer; user-select: none; padding: 2px 0; }
 .ag-step-row { border-left: 2px solid var(--hairline); padding-left: var(--s-1); margin: 2px 0; font-size: var(--fs-xs); }
 .ag-step-row.ag-step-running { border-left-color: var(--accent); }
-.ag-step-row.ag-step-done { border-left-color: var(--ok, #4ade80); }
+.ag-step-row.ag-step-done { border-left-color: var(--ok); }
 .ag-step-row.ag-step-error { border-left-color: var(--err); }
 .ag-step-summary { display: flex; align-items: center; gap: var(--s-half); cursor: pointer; padding: 2px 0; list-style: none; }
 .ag-step-glyph { width: 12px; text-align: center; font-weight: 600; flex: 0 0 auto; }
 .ag-step-running .ag-step-glyph { color: var(--accent); }
-.ag-step-done .ag-step-glyph { color: var(--ok, #4ade80); }
+.ag-step-done .ag-step-glyph { color: var(--ok); }
 .ag-step-error .ag-step-glyph { color: var(--err); }
 .ag-step-name { font-family: var(--mono); color: var(--fg); flex: 0 0 auto; }
 .ag-step-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }

@@ -259,7 +259,7 @@ describe("v2 shell chrome", () => {
   it("rail lists the areas in the vision's order, then the project panels", async () => {
     await open();
     const areas = within(bar().getByRole("group", { name: "Areas" }));
-    expect(areas.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Home", "Schematic", "PCB", "Library", "Agents", "Checks", "Manufacturing"]);
+    expect(areas.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Home", "Schematic", "PCB", "Library", "Agents", "Checks", "Manufacturing", "Files"]);
     const panels = within(bar().getByRole("group", { name: "Project panels" }));
     expect(panels.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Explorer", "Overview", "Requirements", "Design manager", "Domain", "Assets"]);
     expect(bar().getByRole("button", { name: "Schematic" }).getAttribute("aria-pressed")).toBe("true");
