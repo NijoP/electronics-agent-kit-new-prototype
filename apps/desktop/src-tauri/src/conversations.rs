@@ -4,8 +4,8 @@
 //! task planning, dependency/write-scope scheduling, restart reconciliation) and
 //! `eak_intelligence::Agent::run_streaming` (streaming multi-turn loop over EAK's typed tools).
 
-use crate::ai::{AiProposal, AiState, AGENT_NAME};
 use crate::agents::AgentsState;
+use crate::ai::{AiProposal, AiState, AGENT_NAME};
 use crate::models::{ModelSettings, StatusState};
 use crate::Session;
 use eak_agents::{RuntimeCapabilities, RuntimeKind};
@@ -260,11 +260,7 @@ pub fn send_message_with_provider(
         )
     }) {
         Ok(tuple) => tuple,
-        Err(_) => (
-            None,
-            0,
-            Engine::in_memory(Project::new("No project open")),
-        ),
+        Err(_) => (None, 0, Engine::in_memory(Project::new("No project open"))),
     };
 
     let user_msg = ConversationMessage {
@@ -354,44 +350,45 @@ pub fn send_message_with_provider(
     );
 
     let mut tool_records: Vec<ToolCallRecord> = Vec::new();
-    let run = agent.run_streaming(
-        &mut engine_copy,
-        prompt,
-        &mut DenyAll,
-        &cancel,
-        &mut |ev| match ev {
-            AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
-                send_ev(ChatEventKind::TextDelta { text });
-            }
-            AgentStreamEvent::Stream(StreamEvent::ThinkingDelta { text }) => {
-                send_ev(ChatEventKind::ThinkingDelta { text });
-            }
-            AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
-                send_ev(ChatEventKind::ToolCallStarted { id, name });
-            }
-            AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
-                call_id,
-                name,
-                is_error,
-            }) => {
-                tool_records.push(ToolCallRecord {
-                    id: call_id.clone(),
-                    name: name.clone(),
-                    is_error,
-                    summary: String::new(),
-                });
-                send_ev(ChatEventKind::ToolExecuted {
+    let run =
+        agent.run_streaming(
+            &mut engine_copy,
+            prompt,
+            &mut DenyAll,
+            &cancel,
+            &mut |ev| match ev {
+                AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
+                    send_ev(ChatEventKind::TextDelta { text });
+                }
+                AgentStreamEvent::Stream(StreamEvent::ThinkingDelta { text }) => {
+                    send_ev(ChatEventKind::ThinkingDelta { text });
+                }
+                AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
+                    send_ev(ChatEventKind::ToolCallStarted { id, name });
+                }
+                AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
                     call_id,
                     name,
                     is_error,
-                });
-            }
-            AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
-                send_ev(ChatEventKind::PlanStepRecorded { step, command });
-            }
-            AgentStreamEvent::Lifecycle(_) => {}
-        },
-    );
+                }) => {
+                    tool_records.push(ToolCallRecord {
+                        id: call_id.clone(),
+                        name: name.clone(),
+                        is_error,
+                        summary: String::new(),
+                    });
+                    send_ev(ChatEventKind::ToolExecuted {
+                        call_id,
+                        name,
+                        is_error,
+                    });
+                }
+                AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
+                    send_ev(ChatEventKind::PlanStepRecorded { step, command });
+                }
+                AgentStreamEvent::Lifecycle(_) => {}
+            },
+        );
     chat.clear_cancel(conversation_id);
 
     let proposal = if !run.plan.is_empty() {
@@ -427,9 +424,7 @@ pub fn send_message_with_provider(
             "refused",
             Some("provider refused the request".into()),
         ),
-        AgentOutcome::ProviderFailed(err) => {
-            (TaskRunStatus::Failed, "failed", Some(err.clone()))
-        }
+        AgentOutcome::ProviderFailed(err) => (TaskRunStatus::Failed, "failed", Some(err.clone())),
     };
 
     let final_task_status = match run_status {
@@ -566,8 +561,14 @@ pub mod cmd {
         } else {
             (None, model)
         };
-        chat.store
-            .create(title.as_deref(), pid, pname, pdir, resolved_pid, resolved_model)
+        chat.store.create(
+            title.as_deref(),
+            pid,
+            pname,
+            pdir,
+            resolved_pid,
+            resolved_model,
+        )
     }
 
     #[tauri::command(async, rename_all = "snake_case")]
@@ -636,7 +637,9 @@ pub mod cmd {
         let eff_mode = mode.unwrap_or(conv.summary.agent_mode);
         let provider = models
             .resolve(eff_provider_id.as_deref(), eff_model.as_deref())
-            .map_err(|e| format!("Model provider is not ready: {e}. Open Model settings to configure it."))?;
+            .map_err(|e| {
+                format!("Model provider is not ready: {e}. Open Model settings to configure it.")
+            })?;
         super::send_message_with_provider(
             &session,
             &ai,
@@ -668,7 +671,11 @@ pub mod cmd {
             .with_engine(|e| e.dir().map(std::path::Path::to_path_buf))
             .ok()
             .flatten();
-        Ok(super::runtime_capabilities(&models, &agents, dir.as_deref()))
+        Ok(super::runtime_capabilities(
+            &models,
+            &agents,
+            dir.as_deref(),
+        ))
     }
 }
 

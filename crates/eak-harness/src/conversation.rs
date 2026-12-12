@@ -266,7 +266,12 @@ impl ConversationStore {
         let mut summaries: Vec<ConversationSummary> =
             map.values().map(|c| c.summary.clone()).collect();
         summaries.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
-        atomic_write_json(&dir.join("index.json"), &ConversationIndex { conversations: summaries })
+        atomic_write_json(
+            &dir.join("index.json"),
+            &ConversationIndex {
+                conversations: summaries,
+            },
+        )
     }
 
     pub fn create(
@@ -327,7 +332,9 @@ impl ConversationStore {
             .guard
             .lock()
             .map_err(|_| "conversation store poisoned".to_string())?;
-        let q = query.map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+        let q = query
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
         let mut out: Vec<ConversationSummary> = map
             .values()
             .filter(|c| match project_id {
@@ -449,7 +456,11 @@ impl ConversationStore {
         Ok(summary)
     }
 
-    pub fn set_lead_agent(&self, id: &str, lead_agent: &str) -> Result<ConversationSummary, String> {
+    pub fn set_lead_agent(
+        &self,
+        id: &str,
+        lead_agent: &str,
+    ) -> Result<ConversationSummary, String> {
         validate_id(id)?;
         let summary = {
             let mut map = self
@@ -565,15 +576,39 @@ pub fn classify_request_domain(prompt: &str) -> &'static str {
         "erc_review"
     } else if p.contains("drc") || p.contains("clearance") || p.contains("voltage drop") {
         "drc_review"
-    } else if p.contains("gerber") || p.contains("bom") || p.contains("manufactur") || p.contains("export") {
+    } else if p.contains("gerber")
+        || p.contains("bom")
+        || p.contains("manufactur")
+        || p.contains("export")
+    {
         "manufacturing"
-    } else if p.contains("route") || p.contains("trace") || p.contains("via") || p.contains("pour") || p.contains("zone") {
+    } else if p.contains("route")
+        || p.contains("trace")
+        || p.contains("via")
+        || p.contains("pour")
+        || p.contains("zone")
+    {
         "routing"
-    } else if p.contains("pcb") || p.contains("footprint") || p.contains("place") || p.contains("move ") || p.contains("board") {
+    } else if p.contains("pcb")
+        || p.contains("footprint")
+        || p.contains("place")
+        || p.contains("move ")
+        || p.contains("board")
+    {
         "pcb_layout"
-    } else if p.contains("schematic") || p.contains("resistor") || p.contains("capacitor") || p.contains("net") || p.contains("pin") || p.contains("pull-up") {
+    } else if p.contains("schematic")
+        || p.contains("resistor")
+        || p.contains("capacitor")
+        || p.contains("net")
+        || p.contains("pin")
+        || p.contains("pull-up")
+    {
         "schematic"
-    } else if p.contains("alternative") || p.contains("component") || p.contains("part") || p.contains("datasheet") {
+    } else if p.contains("alternative")
+        || p.contains("component")
+        || p.contains("part")
+        || p.contains("datasheet")
+    {
         "component_research"
     } else if p.contains("requirement") || p.contains("spec") || p.contains("constraint") {
         "requirements"
@@ -599,8 +634,10 @@ pub fn plan_tasks(
 
     let wants_sync_and_drc = (p.contains("update") && p.contains("pcb"))
         || (p.contains("schematic") && p.contains("pcb") && p.contains("drc"));
-    let wants_full_review = p.contains("review") && (p.contains("erc") || p.contains("drc") || p.contains("all"));
-    let wants_route_and_check = (p.contains("route") || p.contains("place")) && (p.contains("drc") || p.contains("check") || p.contains("verify"));
+    let wants_full_review =
+        p.contains("review") && (p.contains("erc") || p.contains("drc") || p.contains("all"));
+    let wants_route_and_check = (p.contains("route") || p.contains("place"))
+        && (p.contains("drc") || p.contains("check") || p.contains("verify"));
 
     if wants_sync_and_drc {
         return vec![
@@ -724,12 +761,28 @@ pub fn plan_tasks(
     let (role, write_scope, title) = match domain {
         "erc_review" => (Role::ErcReview, WriteScope::None, "Investigate ERC checks"),
         "drc_review" => (Role::DrcReview, WriteScope::None, "Investigate DRC checks"),
-        "manufacturing" => (Role::DfmReview, WriteScope::None, "Review manufacturing readiness"),
+        "manufacturing" => (
+            Role::DfmReview,
+            WriteScope::None,
+            "Review manufacturing readiness",
+        ),
         "routing" => (Role::Routing, WriteScope::Pcb, "PCB routing task"),
         "pcb_layout" => (Role::Placement, WriteScope::Pcb, "PCB placement task"),
-        "schematic" => (Role::SchematicGeneration, WriteScope::Schematic, "Schematic engineering task"),
-        "component_research" => (Role::ComponentResearch, WriteScope::None, "Component research"),
-        "requirements" => (Role::Requirements, WriteScope::None, "Requirements analysis"),
+        "schematic" => (
+            Role::SchematicGeneration,
+            WriteScope::Schematic,
+            "Schematic engineering task",
+        ),
+        "component_research" => (
+            Role::ComponentResearch,
+            WriteScope::None,
+            "Component research",
+        ),
+        "requirements" => (
+            Role::Requirements,
+            WriteScope::None,
+            "Requirements analysis",
+        ),
         _ => (Role::Evaluator, WriteScope::None, "Engineering analysis"),
     };
 
@@ -760,7 +813,9 @@ pub fn ready_task_indices(tasks: &[OrchestratedTask], max_parallel: usize) -> Ve
         .collect();
     let mut active_write_scopes: BTreeSet<WriteScope> = tasks
         .iter()
-        .filter(|t| t.status == OrchestratedTaskStatus::Running && t.write_scope != WriteScope::None)
+        .filter(|t| {
+            t.status == OrchestratedTaskStatus::Running && t.write_scope != WriteScope::None
+        })
         .map(|t| t.write_scope)
         .collect();
     let running_count = tasks
@@ -779,7 +834,11 @@ pub fn ready_task_indices(tasks: &[OrchestratedTask], max_parallel: usize) -> Ve
         if task.role.is_reviewer() && task.write_scope != WriteScope::None {
             continue;
         }
-        if !task.depends_on.iter().all(|d| completed.contains(d.as_str())) {
+        if !task
+            .depends_on
+            .iter()
+            .all(|d| completed.contains(d.as_str()))
+        {
             continue;
         }
         if task.write_scope != WriteScope::None && active_write_scopes.contains(&task.write_scope) {
@@ -798,9 +857,7 @@ pub fn invalidate_stale_tasks(tasks: &mut [OrchestratedTask], current_revision: 
     let mut count = 0;
     for task in tasks {
         if task.status == OrchestratedTaskStatus::Pending
-            && task
-                .revision_before
-                .is_some_and(|r| r < current_revision)
+            && task.revision_before.is_some_and(|r| r < current_revision)
         {
             task.status = OrchestratedTaskStatus::Invalidated;
             task.error = Some(format!(
@@ -862,7 +919,11 @@ mod tests {
                 )
                 .unwrap();
             store
-                .set_model(&c.summary.id, Some("anthropic".into()), Some("claude".into()))
+                .set_model(
+                    &c.summary.id,
+                    Some("anthropic".into()),
+                    Some("claude".into()),
+                )
                 .unwrap();
             c.summary.id
         };
@@ -883,7 +944,14 @@ mod tests {
         let conv_id = {
             let store = ConversationStore::open(Some(dir.clone())).unwrap();
             let c = store
-                .create(Some("Interrupted test"), Some("prj_1".into()), None, None, None, None)
+                .create(
+                    Some("Interrupted test"),
+                    Some("prj_1".into()),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .unwrap();
             store
                 .upsert_run(
@@ -909,7 +977,10 @@ mod tests {
         let c = reopened.get(&conv_id).unwrap();
         assert_eq!(c.summary.active_run_id, None);
         assert_eq!(c.runs[0].status, TaskRunStatus::Interrupted);
-        assert_eq!(c.runs[0].tasks[0].status, OrchestratedTaskStatus::Interrupted);
+        assert_eq!(
+            c.runs[0].tasks[0].status,
+            OrchestratedTaskStatus::Interrupted
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -917,10 +988,24 @@ mod tests {
     fn cross_project_isolation_and_search() {
         let store = ConversationStore::in_memory();
         let c1 = store
-            .create(Some("STM32 power"), Some("prj_a".into()), None, None, None, None)
+            .create(
+                Some("STM32 power"),
+                Some("prj_a".into()),
+                None,
+                None,
+                None,
+                None,
+            )
             .unwrap();
         let _c2 = store
-            .create(Some("ESP32 RF"), Some("prj_b".into()), None, None, None, None)
+            .create(
+                Some("ESP32 RF"),
+                Some("prj_b".into()),
+                None,
+                None,
+                None,
+                None,
+            )
             .unwrap();
         let list_a = store.list(Some("prj_a"), None).unwrap();
         assert_eq!(list_a.len(), 1);

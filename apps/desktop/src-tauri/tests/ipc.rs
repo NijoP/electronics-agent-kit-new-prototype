@@ -1190,7 +1190,7 @@ fn conversational_orchestration_persists_proposes_applies_and_isolates_projects(
         .unwrap();
 
     let provider = ScriptedProvider::new(vec![
-        Step::Reply(ChatResponse::tool_calls(
+        Step::Respond(ChatResponse::tool_calls(
             "Inspecting design summary first.",
             vec![ToolCall {
                 id: "tc_1".into(),
@@ -1198,7 +1198,7 @@ fn conversational_orchestration_persists_proposes_applies_and_isolates_projects(
                 arguments: json!({}),
             }],
         )),
-        Step::Reply(ChatResponse::tool_calls(
+        Step::Respond(ChatResponse::tool_calls(
             "Proposing project rename.",
             vec![ToolCall {
                 id: "tc_2".into(),
@@ -1206,7 +1206,7 @@ fn conversational_orchestration_persists_proposes_applies_and_isolates_projects(
                 arguments: json!({"name": "Conv Test Renamed"}),
             }],
         )),
-        Step::Reply(ChatResponse::text("Proposal ready for review.")),
+        Step::Respond(ChatResponse::text("Proposal ready for review.")),
     ]);
 
     let mut events = vec![];

@@ -431,10 +431,9 @@ impl Agent {
                 tools: tools_offered.clone(),
                 max_tokens: self.config.max_tokens,
             };
-            let resp = match self
-                .provider
-                .stream(&request, cancel, &mut |ev| (ctx.sink)(AgentStreamEvent::Stream(ev)))
-            {
+            let resp = match self.provider.stream(&request, cancel, &mut |ev| {
+                (ctx.sink)(AgentStreamEvent::Stream(ev))
+            }) {
                 Ok(r) => r,
                 Err(crate::provider::ProviderError::Cancelled) => break AgentOutcome::Cancelled,
                 Err(e) => break AgentOutcome::ProviderFailed(e.to_string()),
