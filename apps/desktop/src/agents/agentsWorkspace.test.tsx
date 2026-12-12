@@ -391,7 +391,7 @@ describe("Agents workspace", () => {
     const renameInput = convSection.getByRole("textbox", { name: "Rename conversation" });
     fireEvent.change(renameInput, { target: { value: "Power review chat" } });
     fireEvent.click(convSection.getByRole("button", { name: "Save" }));
-    await convSection.findByRole("button", { name: /Power review chat/ });
+    await convSection.findByText("Power review chat");
 
     fireEvent.click(convSection.getByTitle("Delete conversation"));
     fireEvent.click(convSection.getByRole("button", { name: "Confirm" }));

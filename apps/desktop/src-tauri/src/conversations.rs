@@ -124,15 +124,15 @@ pub enum ChatEventKind {
         proposal: AiProposal,
     },
     RunCompleted {
-        message: ConversationMessage,
-        conversation: Conversation,
+        message: Box<ConversationMessage>,
+        conversation: Box<Conversation>,
     },
     RunFailed {
         error: String,
-        conversation: Conversation,
+        conversation: Box<Conversation>,
     },
     RunCancelled {
-        conversation: Conversation,
+        conversation: Box<Conversation>,
     },
 }
 
@@ -486,19 +486,19 @@ pub fn send_message_with_provider(
     match run_status {
         TaskRunStatus::Completed => {
             send_ev(ChatEventKind::RunCompleted {
-                message: assistant_msg.clone(),
-                conversation: updated_conv.clone(),
+                message: Box::new(assistant_msg.clone()),
+                conversation: Box::new(updated_conv.clone()),
             });
         }
         TaskRunStatus::Cancelled => {
             send_ev(ChatEventKind::RunCancelled {
-                conversation: updated_conv.clone(),
+                conversation: Box::new(updated_conv.clone()),
             });
         }
         _ => {
             send_ev(ChatEventKind::RunFailed {
                 error: error_text.unwrap_or_else(|| "run failed".into()),
-                conversation: updated_conv.clone(),
+                conversation: Box::new(updated_conv.clone()),
             });
         }
     }
