@@ -9,8 +9,8 @@ dropped.
 - **Roadmap keeper:** Firstmate crew worker `ux-docs` (product and docs workstream, from
   2026-11-27; before that `eak-roadmap`). Firstmate liaison: the main firstmate. The keeper updates
   this file after each milestone event, not after each PR. Every merge is still recorded.
-- **Last audited:** 2026-11-28T18:48Z (no merge since 2026-11-27T06:31Z), `main` at
-  [e0822c0](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/e0822c0) (merge of #157). The §4 baseline is the 2026-11-26T16:33Z snapshot at 500e938.
+- **Last audited:** 2026-12-12T06:00Z, `main` at
+  [167f150](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/167f150) (README-only commit after [e0822c0](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/e0822c0), the merge of #157; no PR merged since 2026-11-27T06:31Z). The §4 baseline is the 2026-11-26T16:33Z snapshot at 500e938.
 - **Rules for this file:** the state vocabulary is below. §1 sets the `*` rules and §3 sets the
   evidence rules. The change log (§9) is append-only.
 
@@ -50,7 +50,7 @@ Each goal is in exactly one of these states. They are not merged into one green 
 
 | | Items |
 |---|---|
-| **Now** (open PRs, `IN PROGRESS`) | M7.6 planes stack, all with PR CI 5/5 green and no review yet: [#150](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/150), [#151](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/151), [#153](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/153), [#154](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/154), [#162](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/162). **#151 reuses rule ID DRC-028**, which #143 now uses on `main` for voltage drop. M7.7: [#163](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/163) (PR CI 5/5 green at 2026-11-28T18:48Z). M4.4: [#164](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/164) (ADR-0061; PR CI **red**, 4 of 5 jobs failed at 2026-11-28T18:48Z). M4.5: [#166](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/166) (ADR-0062, DESK knowledge port; PR CI 5/5 green). M10.5: [#167](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167) (install, update, rollback and uninstall scripts; PR CI 3 of 10 passed, the rest pending at 18:48Z). M5.1/M5.6/M5.7: [#165](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/165) (PR CI 5/5 green). Docs: [#169](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/169) M1.2, [#178](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/178) M10.9, [#191](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/191) M11.4 (ux-docs). Opened 2026-11-28 18:40–18:55Z, PR CI not read: router stack [#170](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/170), [#171](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/171), [#172](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/172), [#173](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/173), [#174](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/174), [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175), [#176](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/176), [#177](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/177) on top of the M7.6 stack (M7.8–M7.12, M6.3, M6.5; #173 placement DRC has no roadmap ID); engineering rules [#179](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/179), [#180](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/180), [#181](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/181), [#182](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/182), [#183](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/183), [#184](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/184), [#185](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/185), [#186](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/186), [#187](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/187) (M4.6, M8.1, M8.2, M8.4, M8.6–M8.9). **Those two lanes claim the same ADR numbers 0061–0065** (as the PR titles give them). |
+| **Now** (open PRs, `IN PROGRESS`) | M7.6 planes stack, all with PR CI 5/5 green and no review yet: [#150](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/150), [#151](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/151), [#153](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/153), [#154](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/154), [#162](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/162). **#151 reuses rule ID DRC-028**, which #143 now uses on `main` for voltage drop. M7.7: [#163](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/163) (PR CI 5/5 green). M4.4: [#164](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/164) (ADR-0061; PR CI **red**, 4 of 5 jobs failed). M4.5: [#166](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/166) (ADR-0062, DESK knowledge port; PR CI 5/5 green). M10.5: [#167](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167) (install, update, rollback and uninstall scripts; PR CI 10/10 green, but it **conflicts with main** in README.md; independent review requested changes, [pullrequestreview-6311132037](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167#pullrequestreview-6311132037)). M5.1/M5.6/M5.7: [#165](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/165) (PR CI 5/5 green). Docs: [#169](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/169) M1.2, [#178](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/178) M10.9, [#191](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/191) M11.4 (ux-docs). Router stack [#170](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/170), [#171](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/171), [#172](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/172), [#173](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/173), [#174](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/174), [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175), [#176](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/176), [#177](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/177) on top of the M7.6 stack (M7.8–M7.12, M6.3, M6.5; #173 placement DRC has no roadmap ID); engineering rules [#179](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/179), [#180](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/180), [#181](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/181), [#182](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/182), [#183](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/183), [#184](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/184), [#185](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/185), [#186](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/186), [#187](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/187), [#188](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/188) (M4.6, M8.1, M8.2, M8.4, M8.6–M8.9). PR CI at 2026-12-12T06:00Z: #170, #171, #181–#185 and #187 green; #172–#177, #179, #180, #186 and #188 **red**. Opened later on 2026-11-28 (M5 and M9 lanes): [#189](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/189)–[#206](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/206) except #191 (M9.1–M9.5, M9.8, M9.9, M5.2–M5.5, M5.8, M5.9; under each goal in §5); #195, #196, #200, #201, #204 and #205 are **red**, the rest green. **ADR numbers are claimed twice or more:** 0061–0065 by the router stack and the engineering-rules lane, and 0063 again by #203 (as the PR titles give them). No other PR in this list has a review yet. |
 | **Next** | M0.3 task contracts and M0.4 mutation authority (firstmate). M1.4 surface map, then M1.5 UX spec. Desktop evaluations for M2.1/M2.2 and M4.2. M2.5 login profiles. M7.11 diverse acceptance suite (M7.4 is starred, so it is unblocked; no owner work recorded yet). |
 | **Blocked** | M9.6 fabricate a prototype and M9.7 assemble/test it: **BLOCKED, awaiting captain authorization** (standing restriction: no PCB fabrication, ordering or hardware testing until the captain allows it). M9.8 waits on M9.6/M9.7. Old hardware-board PRs [#9](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/9), [#10](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/10) and [#53](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/53) are held for the same reason. |
 | **Recently completed** | Merged since the last update ([#161](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/161), 218605a), each with main `ci` 5/5 success: [#143](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/143) DRC-028 voltage drop (c1d666b, M8.3); [#158](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/158) v10 limits kept (ec7977b, M7.6); [#157](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/157) conflicts, intake panel, domain classifier (e0822c0, M4.2/M4.3 → CI VERIFIED, ui-evidence success). Earlier: **M7.4 and M7.5 `*`** (#148 at 87af553), **M4.1 `*`** (#145 at 53e8313). Released: [v0.2.0-rc.1](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/tag/v0.2.0-rc.1) at 6b71bb2 (unsigned pre-release). |
@@ -403,7 +403,7 @@ reviewed. No worker can silently mutate the authoritative design or exceed its a
   - open: [#166](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/166) (ADR-0062): `crates/eak-intelligence/data/desk_knowledge.json`, generated by `scripts/gen-desk-domains.sh` from DESK 9e44e7c (MIT): 66 rules, 46 references (bibliographic only), 206 component families; no IR change. PR CI 5/5 green; no review yet
   - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
 - [ ] M4.6 — Design profile compiled from confirmed/derived values only · `IN PROGRESS` · unassigned · deps: M4.1, M4.4
-  - open: [#179](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/179): design profile from confirmed values and readiness gates (title: ADR-0063; stacked on #164). PR CI not read at 18:55Z; no review yet
+  - open: [#179](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/179): design profile from confirmed values and readiness gates (title: ADR-0063; stacked on #164). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - gap: review, merge and main CI · blocker: deps M4.1, M4.4; no owner
 - [ ] M4.7 — Traceability requirements → constraints → parts → blocks → nets → checks · `NOT STARTED` · unassigned · deps: M4.6, M6.1
   - gap: no PR or main CI evidence yet · blocker: deps M4.6, M6.1; no owner
@@ -418,16 +418,20 @@ profile and blocks unsafe or under-specified operations. Gate state: **open**.
   - open: [#165](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/165) (`fm/eak-m5-1`) at 523e2e5, role-driven candidate search, comparison and equivalence: PR CI 5/5 success; no review yet
   - groundwork: MPN discovery [#114](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/114), library DB search [#122](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/122)
   - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
-- [ ] M5.2 — Reliable LCSC source integration and matching with evidence/timestamps · `NOT STARTED` · eak-library · deps: M5.1
+- [ ] M5.2 — Reliable LCSC source integration and matching with evidence/timestamps · `IN PROGRESS` · eak-library · deps: M5.1
+  - open: [#206](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/206): LCSC part source over the documented signed agent API (stacked on `fm/eak-m5-9`). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: LCSC not-connected slot [#120](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/120); constraint: no LCSC private APIs
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
-- [ ] M5.3 — JLCPCB assembly-part mapping and provider status reporting · `NOT STARTED` · eak-library · deps: M5.2
+  - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
+- [ ] M5.3 — JLCPCB assembly-part mapping and provider status reporting · `IN PROGRESS` · eak-library · deps: M5.2
+  - open: [#199](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/199): assembly class per sourcing line from explicit records, with provider status (stacked on `fm/eak-m5-2`). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: assembly classification from user attestation (ADR-0034)
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
+  - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
 - [ ] M5.4 — Datasheet ingestion/parsing with source/page traceability and confidence · `IN PROGRESS` · eak-library · deps: M5.1
-  - groundwork: datasheet references and typed specs [#116](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/116); no parsing yet
+  - open: [#200](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/200): datasheet table ingestion with page, section and confidence (stacked). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
+  - groundwork: datasheet references and typed specs [#116](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/116); no parsing on `main` yet
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M5.5 — Verified pin maps, symbol/footprint/pad mapping and package validation · `IN PROGRESS` · eak-library · deps: M5.4
+  - open: [#201](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/201): datasheet pinout verification PP-006/PP-007 (stacked on #200). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: footprint verification FP-001..010 [#113](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/113); personal-library editing [#128](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/128)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M5.6 — Candidate comparison on electrical, mechanical, thermal, supply and cost criteria · `IN PROGRESS` · eak-library · deps: M5.1, M5.4
@@ -436,12 +440,17 @@ profile and blocks unsafe or under-specified operations. Gate state: **open**.
 - [ ] M5.7 — Safe alternative/equivalence checks with explicit unknown states · `IN PROGRESS` · eak-library · deps: M5.6
   - open: [#165](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/165), as M5.1
   - gap: no main CI evidence yet
-- [ ] M5.8 — Passive derivation/calculation records and structured BOM approvals · `NOT STARTED` · unassigned · deps: M4.6
+- [ ] M5.8 — Passive derivation/calculation records and structured BOM approvals · `IN PROGRESS` · unassigned · deps: M4.6
+  - open: [#202](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/202): passive derivation records with E-series choice and worst case. PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - open: [#203](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/203): structured BOM approvals (title: schema v14, ADR-0063; stacked on `fm/eak-m5-8`). PR CI 6/6 green; no review yet
+  - open: [#204](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/204): desktop BOM approval panel (stacked on #203). PR CI **red** (5 of 6 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: held [#6](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/6) (buck derivations, not ported)
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
-- [ ] M5.9 — Supplier stock/price freshness semantics, inventory states and sourcing report · `NOT STARTED` · eak-library · deps: M5.2
+  - gap: review, merge and main CI · blocker: dep M4.6 (#179, red)
+- [ ] M5.9 — Supplier stock/price freshness semantics, inventory states and sourcing report · `IN PROGRESS` · eak-library · deps: M5.2
+  - open: [#198](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/198): sourcing report with offer freshness, inventory states and second source (stacked on `fm/eak-m5-1`). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - open: [#205](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/205): desktop sourcing report and library tools (M5.9, M5.1; stacked). PR CI **red** (5 of 6 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: `SupplierOffer` and stale labels (ADR-0028/0032, code-reviewed only)
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
+  - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
 
 **Gate M5:** a real BOM is assembled from sourced candidate records, with datasheet, pin and
 footprint evidence, derived passives, procurement states and no fictional availability. Gate state: **open**.
@@ -452,13 +461,13 @@ footprint evidence, derived passives, procurement states and no fictional availa
 - [ ] M6.2 — Machine-readable block specs and typed schematic compilation · `NOT STARTED` · unassigned · deps: M6.1
   - gap: no PR or main CI evidence yet · blocker: deps M6.1; no owner
 - [ ] M6.3 — Pin/net-level verification against the intended block/netlist · `IN PROGRESS` · unassigned · deps: M6.2
-  - open: [#176](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/176): pin-by-pin schematic vs intended netlist, both directions (router stack). PR CI not read at 18:55Z; no review yet
+  - open: [#176](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/176): pin-by-pin schematic vs intended netlist, both directions (router stack). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - gap: review, merge and main CI · blocker: deps M6.2; no owner
 - [ ] M6.4 — Schematic change proposals with readable object diffs and impact summaries · `IN PROGRESS` · eak-v2-proposal · deps: M3.10
   - groundwork: proposal review groups rows by object (#111)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M6.5 — Extend ERC coverage and gate traceability · `IN PROGRESS` · electronics lead · deps: M4.4
-  - open: [#177](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/177): required schematic_erc gate (title: ADR-0065; router stack). PR CI not read at 18:55Z; no review yet
+  - open: [#177](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/177): required schematic_erc gate (title: ADR-0065; router stack). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: ERC with `not_implemented`/`limitations` reporting; ERC-025 (#141)
 - [ ] M6.6 — Validate the complete workflow on representative embedded, power, RF and mixed-signal boards · `NOT STARTED` · unassigned · deps: M6.3, journeys A–C
   - gap: no PR or main CI evidence yet · blocker: deps M6.3, journeys A–C; no owner
@@ -523,34 +532,34 @@ part, pin and net traceable and all required ERC gates truly evaluated. Gate sta
   - open: [#163](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/163) (`fm/eak-m77-pairs`) at fe6f6cd, pair-aware layer choice by impedance band: PR CI 5/5 green at 2026-11-28T18:48Z; no review yet
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M7.8 — RF keep-out/antenna/return-path checks and reference-plane awareness · `IN PROGRESS` · electronics lead · deps: M7.6
-  - open: [#170](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/170): antenna keep-out declared (DRC-033), region keep-outs, return-path rules. PR CI not read at 18:55Z; no review yet
-  - open: [#172](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/172): footprint-carried antenna keep-out (title: schema v13, ADR-0062). PR CI not read at 18:55Z; no review yet
+  - open: [#170](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/170): antenna keep-out declared (DRC-033), region keep-outs, return-path rules. PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - open: [#172](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/172): footprint-carried antenna keep-out (title: schema v13, ADR-0062). PR CI **red** (4 of 6 jobs failed) at 2026-12-12T06:00Z; no review yet
   - landed: RF keep-out test in [#137](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/137) · [969e3c5](https://github.com/NijoP/electronics-agent-kit-new-prototype/commit/969e3c5); ci: [ci 45849973705](https://github.com/NijoP/electronics-agent-kit-new-prototype/actions/runs/45849973705) success
   - limits: no return-path or reference-plane continuity check yet
 - [ ] M7.9 — High-speed rules where inputs/models are defined · `IN PROGRESS` · electronics lead · deps: M7.7
-  - open: [#171](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/171): single-ended impedance DRC-034 (title: schema v12, ADR-0061). PR CI not read at 18:55Z; no review yet
+  - open: [#171](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/171): single-ended impedance DRC-034 (title: schema v12, ADR-0061). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - gap: review, merge and main CI · blocker: deps M7.7
 - [ ] M7.10 — Copper plane, connectivity, stitching, thermal and power-distribution checks · `IN PROGRESS` · electronics lead · deps: M7.6
-  - open: [#174](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/174): DRC-037 stitching-via spacing (title: schema v15, ADR-0064). PR CI not read at 18:55Z; no review yet
+  - open: [#174](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/174): DRC-037 stitching-via spacing (title: schema v15, ADR-0064). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: planes and stack-up (E5, ui-evidence `scenarios/e5-planes.json`); zone stitching and dead-copper removal (ADR-0030, code-reviewed only)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M7.11 — Diverse constrained-board acceptance suite (dense MCU pads, blind/buried, diff pair, RF, high-current, high-voltage, mixed-signal, multilayer) · `IN PROGRESS` · electronics lead · deps: M7.4
-  - open: [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175): acceptance suite: RF, blind/buried, mixed-signal, high-current. PR CI not read at 18:55Z; no review yet
+  - open: [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175): acceptance suite: RF, blind/buried, mixed-signal, high-current. PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - gap: review, merge and main CI · blocker: deps M7.4
 - [ ] M7.12 — Deterministic route quality and performance on measured boards; benchmark report · `IN PROGRESS` · electronics lead · deps: M7.11
-  - open: [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175): route benchmark, with the M7.11 suite. PR CI not read at 18:55Z; no review yet
+  - open: [#175](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/175): route benchmark, with the M7.11 suite. PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: determinism evidence in CI output (#136)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 
 **Gate M7:** all required nets route on supported stacks, constraints and keep-outs are respected,
-geometry and readback validate, the acceptance boards pass, and no rule was weakened. Gate state: **open** (M7.6 stack open; M7.11 not started).
+geometry and readback validate, the acceptance boards pass, and no rule was weakened. Gate state: **open** (M7.6 stack open; M7.11 open in #175, red).
 
 ### M8 — Comprehensive engineering verification
 - [ ] M8.1 — Complete electrical rule coverage with explicit UNKNOWN/NOT_IMPLEMENTED reporting · `IN PROGRESS` · electronics lead · deps: M4.4
-  - open: [#180](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/180): electrical rule coverage report with NOT_IMPLEMENTED rows (title: ADR-0064; stacked on #164). PR CI not read at 18:55Z; no review yet
+  - open: [#180](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/180): electrical rule coverage report with NOT_IMPLEMENTED rows (title: ADR-0064; stacked on #164). PR CI **red** (4 of 5 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: reports list `not_implemented` and `limitations`; engineering gates PASS/FAIL/UNKNOWN/NOT_RUN (ADR-0021)
 - [ ] M8.2 — Clearance/creepage/insulation rules with standard provenance and verified tables · `IN PROGRESS` · electronics lead · deps: M8.1
-  - open: [#181](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/181): spacing tables as datasets with per-cell provenance (title: ADR-0065). PR CI not read at 18:55Z; no review yet
+  - open: [#181](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/181): spacing tables as datasets with per-cell provenance (title: ADR-0065). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - landed: DRC-002 per declared insulation (#141)
   - limits: tables not verified against the standard text
 - [ ] M8.3 — Current capacity, via capacity, voltage drop and power-distribution verification · `IN PROGRESS` · electronics lead · deps: M7.10
@@ -562,27 +571,28 @@ geometry and readback validate, the acceptance boards pass, and no rule was weak
   - **limits:** a net with a copper zone is UNKNOWN (pour conduction not modelled), so the 4-layer reference board stays DRAFT on DRC-028; no power-distribution (PDN) analysis
   - gap: pour conduction and PDN verification are still to do, so the goal stays IN PROGRESS; then a §1.2 evaluation before `*`
 - [ ] M8.4 — Thermal/junction-temperature and copper-heating analysis with defensible assumptions · `IN PROGRESS` · electronics lead · deps: M8.3
-  - open: [#182](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/182): thermal analysis of copper heating and junction temperature (title: ADR-0066). PR CI not read at 18:55Z; no review yet
+  - open: [#182](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/182): thermal analysis of copper heating and junction temperature (title: ADR-0066). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - landed: ERC-025 junction temperature (#141)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M8.5 — Differential pair/impedance/SI checks for declared supported stack-ups · `IN PROGRESS` · electronics lead · deps: M7.7
   - landed: DRC-024..026 (#137)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M8.6 — Mechanical/3D/clearance/cutout/height/connector/enclosure checks · `IN PROGRESS` · electronics lead · deps: M4.1
-  - open: [#183](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/183): MECH-005 part bodies within the outline and clear of cut-outs (title: ADR-0067). PR CI not read at 18:55Z; no review yet
+  - open: [#183](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/183): MECH-005 part bodies within the outline and clear of cut-outs (title: ADR-0067). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: MECH checks; one board geometry for DRC/2D/3D [#107](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/107)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M8.7 — DFM/fabricator rule profiles and fabrication-output integrity checks · `IN PROGRESS` · electronics lead · deps: M9.3
-  - open: [#184](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/184): fabrication profile loader check and content hash (title: ADR-0068). PR CI not read at 18:55Z; no review yet
+  - open: [#184](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/184): fabrication profile loader check and content hash (title: ADR-0068). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: release integrity [#123](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/123) (ADR-0054)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M8.8 — Unified Checks workspace with object-linked findings and remediation workflow · `IN PROGRESS` · unassigned · deps: M8.1
-  - open: [#185](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/185): checks queue with remediation tracking (title: ADR-0069). PR CI not read at 18:55Z; no review yet
-  - open: [#186](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/186): desktop Checks workspace, stacked on #185. PR CI not read at 18:55Z; no review yet
+  - open: [#185](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/185): checks queue with remediation tracking (title: ADR-0069). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - open: [#186](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/186): desktop Checks workspace, stacked on #185. PR CI **red** (1 of 6 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: Findings panel (ui-evidence `scenarios/b5-findings.json`), Problems panel [#105](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/105) (`scenarios/g2-problems.json`)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M8.9 — Independent verification of agent-generated design proposals · `IN PROGRESS` · eak-v2-proposal · deps: M3.10
-  - open: [#187](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/187): independent verification verdict and gate delta on proposal reviews (title: ADR-0070). PR CI not read at 18:55Z; no review yet
+  - open: [#187](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/187): independent verification verdict and gate delta on proposal reviews (title: ADR-0070). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - open: [#188](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/188): desktop shows EAK's verification verdict in the proposal review (stacked on #187). PR CI **red** (1 of 6 jobs failed) at 2026-12-12T06:00Z; no review yet
   - groundwork: proposals carry a check delta (ADR-0051)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 
@@ -590,26 +600,33 @@ geometry and readback validate, the acceptance boards pass, and no rule was weak
 inputs stay visibly UNKNOWN or BLOCKED, and negative tests prove fail-closed behaviour. Gate state: **open**.
 
 ### M9 — Simulation, manufacturing and real-board validation
-- [ ] M9.1 — Simulation workflow integration and documented supported model scope · `NOT STARTED` · electronics lead · deps: M1.4
+- [ ] M9.1 — Simulation workflow integration and documented supported model scope · `IN PROGRESS` · electronics lead · deps: M1.4
+  - open: [#189](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/189): documented model scope and revision-bound simulation evidence (title: ADR-0071). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: `crates/eak-simulation`, `SimulationPanel.tsx` (honesty pass F9)
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
+  - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
 - [ ] M9.2 — Revision-bound BOM, Gerber, drill, CPL, netlist and documentation package · `IN PROGRESS` · electronics lead · deps: M8.7
+  - open: [#190](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/190): IPC-D-356 and JSON netlists in the revision-bound package (title: ADR-0072). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: revision-bound packaging (#123); output documents D3 (ui-evidence `scenarios/d3-output.json`); outputs remain DRAFT
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M9.3 — Output parsing/readback and cross-file consistency checks · `IN PROGRESS` · electronics lead · deps: M9.2
+  - open: [#192](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/192): cross-file consistency of a written package (title: ADR-0073; stacked on #190's lane). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: Gerber/drill parse-back (#123)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M9.4 — Manufacturing approval/release flow with an immutable evidence package · `IN PROGRESS` · electronics lead · deps: M9.3, M3.8
+  - open: [#193](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/193): immutable release evidence seal (title: ADR-0074; stacked on #192). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: release check surface (ui-evidence `scenarios/e7-release.json`)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
-- [ ] M9.5 — Representative reference designs routed through EAK end to end · `NOT STARTED` · electronics lead · deps: M6.6, M7.11
-  - gap: no PR or main CI evidence yet · blocker: deps M6.6, M7.11
+- [ ] M9.5 — Representative reference designs routed through EAK end to end · `IN PROGRESS` · electronics lead · deps: M6.6, M7.11
+  - open: [#194](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/194): representative reference designs end to end (test only). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
+  - gap: review, merge and main CI · blocker: deps M6.6, M7.11 (#175, red)
 - [ ] M9.6 — Fabricate at least one EAK-generated prototype through a real manufacturer · `BLOCKED` (awaiting captain authorization) · captain · deps: M9.5
 - [ ] M9.7 — Assemble, inspect and run documented electrical tests on the fabricated board · `BLOCKED` (awaiting captain authorization) · captain · deps: M9.6
 - [ ] M9.8 — Record rework/failure lessons and compare predictions with measurements · `BLOCKED` (waits on M9.6/M9.7) · unassigned · deps: M9.7
-- [ ] M9.9 — Prototype/manufacturing validation status separate from software test status · `NOT STARTED` · unassigned · deps: M0.5
+  - open (software side only): [#195](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/195) bench measurements against predicted DC drop (title: ADR-0076; PR CI **red**, 4 of 5 jobs failed) and [#196](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/196) desktop Bench panel for human-only measurements (stacked; PR CI **red**, 5 of 6 jobs failed), at 2026-12-12T06:00Z; no review yet. The goal stays BLOCKED: no board exists to measure.
+- [ ] M9.9 — Prototype/manufacturing validation status separate from software test status · `IN PROGRESS` · unassigned · deps: M0.5
+  - open: [#197](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/197): hardware validation apart from software status (title: ADR-0075). PR CI 5/5 green at 2026-12-12T06:00Z; no review yet
   - groundwork: `STATUS.md` verification labels already separate CI from real-window evidence
-  - gap: remaining: a §1.2 evaluation by firstmate before `*`
+  - gap: review, merge and main CI; then a §1.2 evaluation by firstmate before `*`
 
 **Gate M9:** a real board made from EAK outputs is inspected and measured, and discrepancies are
 recorded and fixed. One board does not prove universal hardware correctness. Gate state: **blocked** (captain authorization).
@@ -628,7 +645,7 @@ recorded and fixed. One board does not prove universal hardware correctness. Gat
   - groundwork: `ci` cross-platform jobs (Windows, macOS arm64/x64); ui-evidence is Linux/Xvfb only; `docs/PLATFORM_SUPPORT.md`
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M10.5 — Reliable install/update/uninstall, checksums, provenance and release automation · `IN PROGRESS` · unassigned · deps: M10.4
-  - open: [#167](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167): `scripts/install.sh` and `scripts/install.ps1` rewritten (install, update, rollback, uninstall, status; SHA256SUMS checked before unpacking; staged switch with rollback), plus CI that runs them. PR CI pending at 18:48Z; no review yet
+  - open: [#167](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167): `scripts/install.sh` and `scripts/install.ps1` rewritten (install, update, rollback, uninstall, status; SHA256SUMS checked before unpacking; staged switch with rollback), plus CI that runs them. PR CI 10/10 green at 2026-12-12T06:00Z, including the five `install` jobs (Linux, macOS arm64/Intel, Windows PowerShell 5.1); **conflicts with main** in README.md since 167f150. Independent review: changes requested, [pullrequestreview-6311132037](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167#pullrequestreview-6311132037) (resolve the conflict; add CI coverage for a missing release and for rollback with no previous version; `install.sh` does not skip draft releases)
   - groundwork: `release.yml` (SHA256SUMS, provenance.json, installer smoke tests); [v0.2.0-rc.1](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/tag/v0.2.0-rc.1)
   - gap: remaining: a §1.2 evaluation by firstmate before `*`
 - [ ] M10.6 — Code-sign/notarize builds where credentials permit; disclose unsigned builds otherwise · `IN PROGRESS` · unassigned · deps: M10.5
@@ -668,7 +685,7 @@ explicit, and the product completes its supported workflow reliably. Gate state:
 ## 6. Standing constraints for every goal
 - One EAK-IR. No write path outside `Engine::execute`. Every IR change needs an ADR, a migration
   and a round-trip test, using the next free ADR and schema number at push time. On `main` at
-  e0822c0 the highest ADR is 0060 and `SCHEMA_VERSION = 11`; open #164 already claims ADR-0061.
+  e0822c0 (unchanged at 167f150) the highest ADR is 0060 and `SCHEMA_VERSION = 11`. Open PRs already claim ADR-0061 to 0076, several numbers twice (see §0).
   Rule IDs are numbered the same way: the next free DRC ID on `main` is DRC-029.
 - The Terminal workspace stays functional and visually unchanged. `terminal.test.tsx` stays as it is.
 - Every control does real work against real state. An unbuilt capability is shown as unavailable,
@@ -774,3 +791,8 @@ explicit, and the product completes its supported workflow reliably. Gate state:
 - 2026-11-28T18:55Z — ux-docs — Open PRs recorded while the docs PRs were opened. `main` is still e0822c0.
   - **Goal states:** M4.6, M6.3, M7.9, M7.11 and M7.12 NOT STARTED → IN PROGRESS (open PRs). Open lines added to M6.5, M7.8, M7.10, M8.1, M8.2, M8.4 and M8.6–M8.9. M1.2, M10.9 and M11.4 are set in their own PRs (#169, #178, #191).
   - **Found:** the router stack (#170–#177) and the engineering-rules PRs (#164, #166, #179–#181) claim ADR numbers 0061–0065 twice. PR CI for #168–#191 was not read.
+- 2026-12-12T06:00Z — ux-docs — Re-audit after a 13-day pause. `main` is 167f150: one direct README commit (an install prompt for AI coding agents) after e0822c0; no PR merged, so no goal changed state on evidence from `main`.
+  - **Goal states (open PRs only):** M5.2, M5.3, M5.8, M5.9, M9.1, M9.5 and M9.9 NOT STARTED → IN PROGRESS, after #189–#206 were opened on 2026-11-28 (#191 is the docs acceptance matrix). M9.8 stays BLOCKED: #195/#196 are its software side only. No goal starred or unstarred.
+  - **PR CI read** for #163–#206 (the "not read" notes are replaced). Red: #164, #172–#177, #179, #180, #186, #188, #195, #196, #200, #201, #204, #205.
+  - **#167 (M10.5):** independent review [pullrequestreview-6311132037](https://github.com/NijoP/electronics-agent-kit-new-prototype/pull/167#pullrequestreview-6311132037), changes requested (posted as a comment, because the PR's own account cannot request changes). Since 167f150 it conflicts with main in README.md.
+  - **Found:** #203 claims ADR-0063 as well, a third claim on that number.
