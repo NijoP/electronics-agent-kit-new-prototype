@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { EmptyState, Pill } from "../design/ui";
 import type { AiProposal, AiStep, ProviderView } from "../types";
 import type {
   AgentMode,
+  ChatAttachment,
   Conversation,
   ConversationMessage,
   OrchestratedTask,
   OrchestratedTaskStatus,
+  TimelineEntry,
 } from "./chatTypes";
 
 export const LEAD_AGENTS = [
@@ -158,17 +160,74 @@ function ProposalCard({
   );
 }
 
+function ToolStepRow({
+  name,
+  status,
+  inputPreview,
+  summary,
+}: {
+  name: string;
+  status: "running" | "done" | "error";
+  inputPreview?: string;
+  summary?: string;
+}) {
+  const glyph = status === "running" ? "●" : status === "done" ? "✓" : "✗";
+  const statusLabel = status === "running" ? "running…" : status === "done" ? "done" : "failed";
+  const hasDetail = Boolean((inputPreview && inputPreview.trim()) || (summary && summary.trim()));
+  if (!hasDetail) {
+    return (
+      <div className={`ag-step-row ag-step-${status}`}>
+        <div className="ag-step-summary">
+          <span className="ag-step-glyph" aria-hidden="true">
+            {glyph}
+          </span>
+          <code className="ag-step-name">{name}</code>
+          <span className="ag-step-status muted">{statusLabel}</span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <details className={`ag-step-row ag-step-${status}`}>
+      <summary className="ag-step-summary">
+        <span className="ag-step-glyph" aria-hidden="true">
+          {glyph}
+        </span>
+        <code className="ag-step-name">{name}</code>
+        {inputPreview && <span className="ag-step-preview muted">{inputPreview}</span>}
+        <span className="ag-step-status muted">{statusLabel}</span>
+      </summary>
+      <div className="ag-step-detail">
+        {inputPreview && (
+          <div className="ag-step-detail-block">
+            <span className="muted">Input</span>
+            <pre className="ag-step-io">{inputPreview}</pre>
+          </div>
+        )}
+        {summary && (
+          <div className="ag-step-detail-block">
+            <span className="muted">Result</span>
+            <pre className="ag-step-io">{summary}</pre>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
 export interface StreamingState {
   active: boolean;
   text: string;
   thinking: string;
   activeTools: { id: string; name: string; status: "running" | "done" | "error" }[];
+  timeline: TimelineEntry[];
   tasks: OrchestratedTask[];
   domain: string | null;
 }
 
 interface ConversationPanelProps {
   conversation: Conversation | null;
+  projectId: string | null;
   projectName: string | null;
   projectRevision: number | null;
   providers: ProviderView[];
@@ -186,7 +245,8 @@ interface ConversationPanelProps {
   onSelectLeadAgent: (role: string) => void;
   onSelectMode: (mode: AgentMode) => void;
   onOpenModelSettings?: () => void;
-  onSend: (prompt: string) => Promise<void>;
+  onAttachFiles?: (files: FileList | File[]) => Promise<ChatAttachment[]>;
+  onSend: (prompt: string, attachments?: ChatAttachment[]) => Promise<void>;
   onStop: () => Promise<void>;
   onRetry: () => Promise<void>;
   onAcceptStep: (step: AiStep) => Promise<void>;
@@ -197,6 +257,7 @@ interface ConversationPanelProps {
 
 export function ConversationPanel({
   conversation,
+  projectId,
   projectName,
   projectRevision,
   providers,
@@ -214,6 +275,7 @@ export function ConversationPanel({
   onSelectLeadAgent,
   onSelectMode,
   onOpenModelSettings,
+  onAttachFiles,
   onSend,
   onStop,
   onRetry,
@@ -223,7 +285,11 @@ export function ConversationPanel({
   onNewConversation,
 }: ConversationPanelProps) {
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const attachFileRef = useRef<HTMLInputElement>(null);
+  const attachFolderRef = useRef<HTMLInputElement>(null);
 
   const activeProvider = providers.find((p) => p.id === selectedProviderId) ?? null;
   const activeProvModel = (activeProvider?.model ?? "").trim();
@@ -239,21 +305,52 @@ export function ConversationPanel({
         ? `${activeProvider.label} requires an API key in Model settings`
         : !selectedModel.trim() && !activeProvModel
           ? `Select or enter a model for ${activeProvider.label}`
-          : draft.trim().length === 0
-            ? "Type an engineering instruction or question"
+          : draft.trim().length === 0 && attachments.length === 0
+            ? "Type an engineering instruction or attach a file"
             : null;
 
   useEffect(() => {
     if (typeof endRef.current?.scrollIntoView === "function") {
       endRef.current.scrollIntoView({ block: "end" });
     }
-  }, [conversation?.messages.length, streaming.text, streaming.activeTools.length]);
+  }, [conversation?.messages.length, streaming.text, streaming.activeTools.length, streaming.timeline.length]);
+
+  const addFiles = async (files: FileList | File[] | null) => {
+    if (!files || (Array.isArray(files) ? files.length === 0 : files.length === 0) || !onAttachFiles) return;
+    setAttaching(true);
+    try {
+      const added = await onAttachFiles(files);
+      if (added.length > 0) {
+        setAttachments((prev) => [...prev, ...added]);
+      }
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = e.clipboardData?.files;
+    if (files && files.length > 0 && onAttachFiles) {
+      e.preventDefault();
+      void addFiles(files);
+    }
+  };
+
+  const onDrop = (e: DragEvent<HTMLElement>) => {
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0 && onAttachFiles) {
+      e.preventDefault();
+      void addFiles(files);
+    }
+  };
 
   const submit = async () => {
     if (sendBlocker) return;
-    const text = draft.trim();
+    const text = draft.trim() || `Review attached ${attachments.length} file(s).`;
+    const attached = attachments;
     setDraft("");
-    await onSend(text);
+    setAttachments([]);
+    await onSend(text, attached);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -410,14 +507,26 @@ export function ConversationPanel({
               </header>
               <div className="ag-msg-body">{renderFormattedText(m.text)}</div>
               {m.tool_calls.length > 0 && (
-                <ul className="ag-chat-tools" aria-label="Tool calls">
-                  {m.tool_calls.map((tc) => (
-                    <li key={tc.id}>
-                      <code>{tc.name}</code>{" "}
-                      <Pill tone={tc.is_error ? "bad" : "ok"}>{tc.is_error ? "error" : "ok"}</Pill>
-                    </li>
-                  ))}
-                </ul>
+                <details
+                  className="ag-steps-group"
+                  open={m.tool_calls.length <= 4}
+                  aria-label="Tool calls"
+                >
+                  <summary className="muted">
+                    Execution steps ({m.tool_calls.length})
+                  </summary>
+                  <div className="ag-timeline">
+                    {m.tool_calls.map((tc) => (
+                      <ToolStepRow
+                        key={tc.id}
+                        name={tc.name}
+                        status={tc.is_error ? "error" : "done"}
+                        inputPreview={tc.input_preview}
+                        summary={tc.summary}
+                      />
+                    ))}
+                  </div>
+                </details>
               )}
               {m.proposal_ids.map((pid) => {
                 const prop = proposalsById[pid];
@@ -453,20 +562,48 @@ export function ConversationPanel({
                 <pre>{streaming.thinking}</pre>
               </details>
             )}
-            {streaming.activeTools.length > 0 && (
-              <ul className="ag-chat-tools" aria-label="Active tool calls">
-                {streaming.activeTools.map((t) => (
-                  <li key={t.id}>
-                    <code>{t.name}</code>{" "}
-                    <Pill tone={t.status === "error" ? "bad" : t.status === "done" ? "ok" : "info"}>
-                      {t.status}
-                    </Pill>
-                  </li>
+            {streaming.tasks.length > 0 && (
+              <div className="ag-plan-steps" aria-label="Execution plan">
+                {streaming.tasks.map((t) => (
+                  <div key={t.id} className={`ag-plan-step ag-plan-step-${t.status}`}>
+                    <span className="ag-step-glyph" aria-hidden="true">
+                      {t.status === "completed"
+                        ? "✓"
+                        : t.status === "running"
+                          ? "●"
+                          : t.status === "failed"
+                            ? "✗"
+                            : "○"}
+                    </span>
+                    <span className="ag-plan-step-title">{t.title}</span>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
-            <div className="ag-msg-body">
-              {streaming.text ? renderFormattedText(streaming.text) : <p className="muted">Thinking and inspecting project…</p>}
+            <div className="ag-msg-body ag-timeline">
+              {streaming.timeline.length > 0 ? (
+                streaming.timeline.map((entry, idx) =>
+                  entry.kind === "text" ? (
+                    <div key={`txt-${idx}`}>{renderFormattedText(entry.text)}</div>
+                  ) : (
+                    <ToolStepRow
+                      key={entry.id}
+                      name={entry.name}
+                      status={entry.status}
+                      inputPreview={entry.inputPreview}
+                      summary={entry.summary}
+                    />
+                  ),
+                )
+              ) : streaming.activeTools.length > 0 ? (
+                streaming.activeTools.map((t) => (
+                  <ToolStepRow key={t.id} name={t.name} status={t.status} />
+                ))
+              ) : streaming.text ? (
+                renderFormattedText(streaming.text)
+              ) : (
+                <p className="muted">Thinking…</p>
+              )}
             </div>
           </article>
         )}
@@ -484,16 +621,38 @@ export function ConversationPanel({
         <div ref={endRef} />
       </div>
 
-      <footer className="ag-chat-composer">
+      <footer
+        className="ag-chat-composer"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={onDrop}
+      >
+        {attachments.length > 0 && (
+          <div className="ag-attach-list" aria-label="Attached files">
+            {attachments.map((att, idx) => (
+              <span key={`${att.name}-${idx}`} className="ag-attach-chip">
+                <span>{att.relPath || att.name}</span>
+                <button
+                  type="button"
+                  className="ag-icon-btn"
+                  aria-label={`Remove ${att.name}`}
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           aria-label="Engineering instruction"
           rows={3}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           placeholder={
             projectName
-              ? `Ask about ${projectName}, run ERC/DRC, or propose a schematic/PCB change… (Enter to send, Shift+Enter for newline)`
+              ? `Ask about ${projectName}, attach PDFs/screenshots/files, or propose a schematic/PCB change… (Enter to send)`
               : "Ask an electronics engineering question or open a project to edit… (Enter to send)"
           }
           disabled={streaming.active}
@@ -505,6 +664,49 @@ export function ConversationPanel({
             {selectedMode === "manual" ? "Propose mode (safe)" : selectedMode}
           </span>
           <div className="ag-actions">
+            {onAttachFiles && (
+              <>
+                <button
+                  type="button"
+                  disabled={streaming.active || attaching || !projectId}
+                  title={projectId ? "Attach PDFs, screenshots, datasheets, or code files" : "Open a project to attach files"}
+                  onClick={() => attachFileRef.current?.click()}
+                >
+                  {attaching ? "Attaching…" : "+ Attach"}
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming.active || attaching || !projectId}
+                  title={projectId ? "Attach a folder into the project" : "Open a project to attach folders"}
+                  onClick={() => attachFolderRef.current?.click()}
+                >
+                  + Folder
+                </button>
+                <input
+                  ref={attachFileRef}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-hidden="true"
+                  onChange={(e) => {
+                    void addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <input
+                  ref={attachFolderRef}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-hidden="true"
+                  {...({ webkitdirectory: "" } as Record<string, string>)}
+                  onChange={(e) => {
+                    void addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </>
+            )}
             {streaming.active ? (
               <button type="button" className="danger" onClick={() => void onStop()}>
                 Stop generation

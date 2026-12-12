@@ -128,6 +128,23 @@ beforeEach(() => {
         ];
       case "chat_runtime_capabilities":
         return [];
+      case "project_memory_get":
+        return {
+          project_id: String(args.project_id ?? "prj_1"),
+          objectives: "STM32 dev board",
+          requirements: [],
+          decisions: [],
+          progress: [],
+          key_files: [],
+          notes: "",
+          updated_at_ms: 0,
+        };
+      case "project_memory_save":
+        return args.memory;
+      case "project_file_write_bytes":
+        return { rel: String(args.rel), name: "file", is_dir: false, size: 0, protected: false, role: "other", modified_ms: null };
+      case "project_file_read_data_url":
+        return "data:text/plain;base64,";
       case "chat_list_conversations": {
         const list: ConversationSummary[] = Object.values(conversationsMap).map((c) => c.summary);
         return list;
@@ -203,7 +220,15 @@ beforeEach(() => {
           provider_id: "mock_nim",
           model: "nvidia/nemotron-3-ultra-550b-a55b",
           agent_role: "lead",
-          tool_calls: [{ id: "tc1", name: "get_design_summary", is_error: false, summary: "" }],
+          tool_calls: [
+            {
+              id: "tc1",
+              name: "get_design_summary",
+              is_error: false,
+              input_preview: "{}",
+              summary: "Fixture board: 4 sheets, 12 nets",
+            },
+          ],
           proposal_ids: [101],
           outcome: "completed",
           revision_before: 4,
@@ -382,7 +407,9 @@ describe("Agents workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await screen.findByText(/Checked design summary and prepared SetProjectName proposal/);
+    expect(screen.getByText("Execution steps (1)")).toBeTruthy();
     expect(screen.getByText("get_design_summary")).toBeTruthy();
+    expect(screen.getByText("Fixture board: 4 sheets, 12 nets")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Proposal 101" })).toBeTruthy();
     expect(inspector().getByText("Schematic engineering task")).toBeTruthy();
 

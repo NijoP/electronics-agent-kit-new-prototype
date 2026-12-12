@@ -230,6 +230,10 @@ export const IPC_COMMANDS = [
   "chat_send_message",
   "chat_stop_generation",
   "chat_runtime_capabilities",
+  "project_file_write_bytes",
+  "project_file_read_data_url",
+  "project_memory_get",
+  "project_memory_save",
   ...TERMINAL_IPC,
   ...AGENT_IPC,
 ] as const;
@@ -477,6 +481,10 @@ export const api = {
   setPerformanceSettings: (settings: PerformanceSettings) => call<ResourceProfile>("set_performance_settings", { settings }),
   projectFileDelete: (projectId: string, rel: string, recursive: boolean) =>
     call<void>("project_file_delete", { project_id: projectId, rel, recursive }),
+  projectFileWriteBytes: (projectId: string, rel: string, bytes: number[]) =>
+    call<import("./shell/files").FileEntry>("project_file_write_bytes", { project_id: projectId, rel, bytes }),
+  projectFileReadDataUrl: (projectId: string, rel: string) =>
+    call<string>("project_file_read_data_url", { project_id: projectId, rel }),
   // Settings › AI tools (src-tauri/src/agents.rs): locally installed coding-agent CLIs, probed with
   // their own commands; Connect registers eak-mcp through the tool's own CLI; Sign in and terminal
   // sessions open as tabs of the existing Terminal workspace.
@@ -543,6 +551,10 @@ export const api = {
     call<boolean>("chat_stop_generation", { conversation_id: conversationId }),
   chatRuntimeCapabilities: () =>
     call<import("./agents/chatTypes").RuntimeCapabilityEntry[]>("chat_runtime_capabilities"),
+  projectMemoryGet: (projectId: string) =>
+    call<import("./agents/chatTypes").ProjectMemory>("project_memory_get", { project_id: projectId }),
+  projectMemorySave: (memory: import("./agents/chatTypes").ProjectMemory) =>
+    call<import("./agents/chatTypes").ProjectMemory>("project_memory_save", { memory }),
 };
 
 export function describeError(e: CommandError): string {

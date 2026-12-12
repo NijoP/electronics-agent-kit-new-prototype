@@ -59,6 +59,8 @@ pub struct AgentConfig {
     pub max_tool_output_chars: usize,
     /// Optional specialist or task-context suffix appended to the system prompt.
     pub system_suffix: Option<String>,
+    /// Optional project root directory for read-only `list_project_files` / `read_project_file` tools.
+    pub project_root: Option<std::path::PathBuf>,
 }
 
 impl Default for AgentConfig {
@@ -72,6 +74,7 @@ impl Default for AgentConfig {
             max_tokens: 16_000,
             max_tool_output_chars: 60_000,
             system_suffix: None,
+            project_root: None,
         }
     }
 }
@@ -159,6 +162,17 @@ pub enum AgentEvent {
         stop_reason: StopReason,
         usage: Usage,
     },
+    ToolStarting {
+        call_id: String,
+        name: String,
+        input_preview: String,
+    },
+    ToolOutput {
+        call_id: String,
+        name: String,
+        is_error: bool,
+        summary: String,
+    },
     ToolExecuted {
         call_id: String,
         name: String,
@@ -236,6 +250,8 @@ fn system_prompt(mode: AgentMode, suffix: Option<&str>) -> String {
     let mut base = format!(
         "You are the EAK lead engineering agent for an electronics design project.\n{mode_rules}\n\
 Rules:\n\
+- For greetings, casual check-ins (e.g. \"hey\", \"hello\", \"thanks\"), or general questions that do not ask to inspect or modify the project, reply naturally and concisely in plain language without invoking project tools.\n\
+- For engineering tasks, start with a brief step-by-step plan, then execute the required tools sequentially and report each key finding concisely.\n\
 - The design changes only through the typed EAK command tools; never invent object ids - read them with get_design_summary / get_netlist.\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
@@ -365,11 +381,41 @@ impl Agent {
 
     fn offered_tools(&self) -> Vec<ToolSpec> {
         // Every mode offers the command tools: in Manual mode they record proposals.
-        tools::read_tools()
+        let mut specs: Vec<ToolSpec> = tools::read_tools()
             .into_iter()
             .map(|t| t.spec)
             .chain(tools::command_tools().into_iter().map(|t| t.spec))
-            .collect()
+            .collect();
+        if self.config.project_root.is_some() {
+            specs.push(ToolSpec {
+                name: "list_project_files".into(),
+                description: "List files and folders inside the active project directory (read-only).".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "subdir": {
+                            "type": "string",
+                            "description": "Optional relative subfolder inside the project (default: project root)."
+                        }
+                    }
+                }),
+            });
+            specs.push(ToolSpec {
+                name: "read_project_file".into(),
+                description: "Read a text/config/code/markdown/JSON/CSV file or inspect metadata/text of a PDF/document inside the active project directory (read-only).".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative file path inside the project directory."
+                        }
+                    },
+                    "required": ["path"]
+                }),
+            });
+        }
+        specs
     }
 
     /// Run one user request to completion, the turn limit, cancellation or failure.
@@ -461,6 +507,15 @@ impl Agent {
             }
             let mut results = vec![];
             for (i, call) in resp.tool_calls.iter().enumerate() {
+                let input_preview = truncate(call.arguments.to_string(), 180)
+                    .replace('\n', " ")
+                    .trim()
+                    .to_string();
+                ctx.emit(AgentEvent::ToolStarting {
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    input_preview,
+                });
                 let (content, is_error) = if cancel.is_cancelled() {
                     (
                         "cancelled by the user before this tool ran".to_string(),
@@ -477,6 +532,16 @@ impl Agent {
                 } else {
                     self.dispatch(&mut ctx, call, &resp.text, &command_tools)
                 };
+                let summary = truncate(content.clone(), 280)
+                    .replace('\n', " ")
+                    .trim()
+                    .to_string();
+                ctx.emit(AgentEvent::ToolOutput {
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    is_error,
+                    summary,
+                });
                 ctx.emit(AgentEvent::ToolExecuted {
                     call_id: call.id.clone(),
                     name: call.name.clone(),
@@ -516,6 +581,107 @@ impl Agent {
         }
     }
 
+    fn resolve_project_rel(
+        root: &std::path::Path,
+        rel: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        let mut p = root.to_path_buf();
+        for comp in std::path::Path::new(rel).components() {
+            match comp {
+                std::path::Component::Normal(seg) => p.push(seg),
+                std::path::Component::CurDir => {}
+                _ => return Err(format!("invalid relative path: {rel}")),
+            }
+        }
+        Ok(p)
+    }
+
+    fn dispatch_project_file_tool(&self, call: &ToolCall) -> (String, bool) {
+        let Some(root) = self.config.project_root.as_ref() else {
+            return ("no project directory is currently open".into(), true);
+        };
+        if call.name == "list_project_files" {
+            let subdir = call
+                .arguments
+                .get("subdir")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let target = match Self::resolve_project_rel(root, subdir) {
+                Ok(p) => p,
+                Err(e) => return (e, true),
+            };
+            let Ok(entries) = std::fs::read_dir(&target) else {
+                return (format!("cannot read directory: {subdir}"), true);
+            };
+            let mut items = Vec::new();
+            for entry in entries.flatten().take(120) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if matches!(name.as_str(), ".git" | "target" | "node_modules") {
+                    continue;
+                }
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                items.push(json!({
+                    "name": name,
+                    "is_dir": is_dir,
+                    "size": size,
+                }));
+            }
+            return (
+                json!({ "subdir": subdir, "entries": items }).to_string(),
+                false,
+            );
+        }
+        let Some(rel) = call.arguments.get("path").and_then(|v| v.as_str()) else {
+            return ("missing required string argument 'path'".into(), true);
+        };
+        let target = match Self::resolve_project_rel(root, rel) {
+            Ok(p) => p,
+            Err(e) => return (e, true),
+        };
+        let Ok(bytes) = std::fs::read(&target) else {
+            return (format!("cannot read file: {rel}"), true);
+        };
+        let size = bytes.len();
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            let content = truncate(text.to_string(), 16_000);
+            return (
+                json!({ "path": rel, "size": size, "content": content }).to_string(),
+                false,
+            );
+        }
+        // For PDFs or binary assets, extract readable ASCII runs without fabricating content.
+        let mut ascii_runs = Vec::new();
+        let mut cur = String::new();
+        for &b in bytes.iter().take(262_144) {
+            if b.is_ascii_graphic() || b == b' ' {
+                cur.push(b as char);
+            } else {
+                if cur.len() >= 6 {
+                    ascii_runs.push(cur.clone());
+                }
+                cur.clear();
+            }
+            if ascii_runs.len() >= 80 {
+                break;
+            }
+        }
+        if cur.len() >= 6 && ascii_runs.len() < 80 {
+            ascii_runs.push(cur);
+        }
+        (
+            json!({
+                "path": rel,
+                "size": size,
+                "binary": true,
+                "note": "Binary or PDF file; only printable ASCII strings are shown.",
+                "strings_preview": ascii_runs.join(" | "),
+            })
+            .to_string(),
+            false,
+        )
+    }
+
     fn dispatch(
         &mut self,
         ctx: &mut Ctx,
@@ -523,6 +689,9 @@ impl Agent {
         rationale: &str,
         command_tools: &[CommandTool],
     ) -> (String, bool) {
+        if call.name == "list_project_files" || call.name == "read_project_file" {
+            return self.dispatch_project_file_tool(call);
+        }
         if let Some(t) = tools::read_tools()
             .into_iter()
             .find(|t| t.spec.name == call.name)

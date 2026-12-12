@@ -15,6 +15,7 @@ use eak_harness::conversation::{
     ConversationStore, ConversationSummary, MessageRole, OrchestratedTask, OrchestratedTaskStatus,
     TaskRunRecord, TaskRunStatus, ToolCallRecord,
 };
+use eak_harness::memory::{ProjectMemory, ProjectMemoryStore};
 use eak_intelligence::{
     Agent, AgentConfig, AgentEvent, AgentMode, AgentOutcome, AgentStreamEvent, CancelToken,
     DenyAll, Provider, StreamEvent,
@@ -48,13 +49,19 @@ fn now_ms() -> u64 {
 
 pub struct ChatState {
     pub store: ConversationStore,
+    pub memory: Option<ProjectMemoryStore>,
     cancellations: Mutex<HashMap<String, CancelToken>>,
 }
 
 impl ChatState {
     pub fn system(dir: Option<PathBuf>) -> Result<Self, String> {
+        let memory = match dir.as_deref() {
+            Some(d) => Some(ProjectMemoryStore::open(d)?),
+            None => None,
+        };
         Ok(Self {
             store: ConversationStore::open(dir)?,
+            memory,
             cancellations: Mutex::new(HashMap::new()),
         })
     }
@@ -62,6 +69,7 @@ impl ChatState {
     pub fn in_memory() -> Self {
         Self {
             store: ConversationStore::in_memory(),
+            memory: None,
             cancellations: Mutex::new(HashMap::new()),
         }
     }
@@ -110,6 +118,17 @@ pub enum ChatEventKind {
     ToolCallStarted {
         id: String,
         name: String,
+    },
+    ToolCallInput {
+        call_id: String,
+        name: String,
+        input_preview: String,
+    },
+    ToolCallOutput {
+        call_id: String,
+        name: String,
+        is_error: bool,
+        summary: String,
     },
     ToolExecuted {
         call_id: String,
@@ -277,7 +296,7 @@ pub fn send_message_with_provider(
             conversation_id,
             project_id.clone(),
             project_name,
-            project_dir,
+            project_dir.clone(),
         );
     }
     if provider_id.is_some() || model.is_some() {
@@ -348,20 +367,53 @@ pub fn send_message_with_provider(
     let _ = chat.store.upsert_run(conversation_id, run_rec.clone());
 
     let cancel = chat.register_cancel(conversation_id);
-    let system_suffix = if project_id.is_none() {
-        Some("Note: No EAK project is currently open. Answer general electronics engineering questions honestly and inform the user when a command requires opening a project first.".to_string())
+    let mut suffix_parts: Vec<String> = Vec::new();
+    if project_id.is_none() {
+        suffix_parts.push("Note: No EAK project is currently open. Answer general electronics engineering questions honestly and inform the user when a command requires opening a project first.".to_string());
     } else if tasks.len() > 1 {
         let plan_lines: Vec<String> = tasks
             .iter()
             .map(|t| format!("- [{}] {} ({:?})", t.id, t.title, t.role))
             .collect();
-        Some(format!(
+        suffix_parts.push(format!(
             "Orchestrated task plan (domain: {domain}):\n{}\nExecute the required read/check/proposal steps in order.",
             plan_lines.join("\n")
-        ))
-    } else {
-        None
-    };
+        ));
+    }
+    if let (Some(pid), Some(mem_store)) = (project_id.as_deref(), chat.memory.as_ref()) {
+        if let Ok(mem) = mem_store.get(pid) {
+            let formatted = mem.format_for_prompt();
+            if !formatted.is_empty() {
+                suffix_parts.push(formatted);
+            }
+        }
+    }
+    if let Some(dir) = project_dir.as_deref() {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let mut names: Vec<String> = rd
+                .flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if matches!(n.as_str(), ".git" | "target" | "node_modules") {
+                        None
+                    } else if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        Some(format!("{n}/"))
+                    } else {
+                        Some(n)
+                    }
+                })
+                .take(40)
+                .collect();
+            names.sort();
+            if !names.is_empty() {
+                suffix_parts.push(format!(
+                    "Project workspace files (use list_project_files / read_project_file to inspect): {}",
+                    names.join(", ")
+                ));
+            }
+        }
+    }
+    let system_suffix = (!suffix_parts.is_empty()).then(|| suffix_parts.join("\n\n"));
 
     let pre_authorization = (mode == AgentMode::Autonomous).then(|| Approval {
         approved_by: Actor::human().label(),
@@ -382,12 +434,17 @@ pub fn send_message_with_provider(
             pre_authorization,
             max_turns,
             system_suffix,
+            project_root: project_dir.as_deref().map(PathBuf::from),
             ..AgentConfig::default()
         },
         existing.transcript,
     );
 
     let mut tool_records: Vec<ToolCallRecord> = Vec::new();
+    let mut tool_inputs: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut tool_summaries: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let mut handle_stream = |ev: AgentStreamEvent| match ev {
         AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
             send_ev(ChatEventKind::TextDelta { text });
@@ -398,16 +455,45 @@ pub fn send_message_with_provider(
         AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
             send_ev(ChatEventKind::ToolCallStarted { id, name });
         }
+        AgentStreamEvent::Lifecycle(AgentEvent::ToolStarting {
+            call_id,
+            name,
+            input_preview,
+        }) => {
+            tool_inputs.insert(call_id.clone(), input_preview.clone());
+            send_ev(ChatEventKind::ToolCallInput {
+                call_id,
+                name,
+                input_preview,
+            });
+        }
+        AgentStreamEvent::Lifecycle(AgentEvent::ToolOutput {
+            call_id,
+            name,
+            is_error,
+            summary,
+        }) => {
+            tool_summaries.insert(call_id.clone(), summary.clone());
+            send_ev(ChatEventKind::ToolCallOutput {
+                call_id,
+                name,
+                is_error,
+                summary,
+            });
+        }
         AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
             call_id,
             name,
             is_error,
         }) => {
+            let input_preview = tool_inputs.remove(&call_id).unwrap_or_default();
+            let summary = tool_summaries.remove(&call_id).unwrap_or_default();
             tool_records.push(ToolCallRecord {
                 id: call_id.clone(),
                 name: name.clone(),
                 is_error,
-                summary: String::new(),
+                input_preview,
+                summary,
             });
             send_ev(ChatEventKind::ToolExecuted {
                 call_id,
@@ -534,6 +620,29 @@ pub fn send_message_with_provider(
         Some(next_transcript),
         Some(run.revision_after),
     )?;
+
+    if matches!(run.outcome, AgentOutcome::Completed) {
+        if let (Some(pid), Some(mem_store)) = (project_id.as_deref(), chat.memory.as_ref()) {
+            if run.revision_after > revision_before {
+                let _ = mem_store.record_progress(
+                    pid,
+                    &format!(
+                        "Applied changes r{revision_before} -> r{}",
+                        run.revision_after
+                    ),
+                );
+            } else if let Some(ref p) = proposal {
+                let _ = mem_store.record_progress(
+                    pid,
+                    &format!(
+                        "Proposed {} step(s) (#{}, r{revision_before})",
+                        p.steps.len(),
+                        p.id
+                    ),
+                );
+            }
+        }
+    }
 
     match run_status {
         TaskRunStatus::Completed => {
@@ -744,6 +853,25 @@ pub mod cmd {
             &agents,
             dir.as_deref(),
         ))
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn project_memory_get(chat: State<'_, ChatState>, project_id: String) -> R<ProjectMemory> {
+        match chat.memory.as_ref() {
+            Some(store) => store.get(&project_id),
+            None => Ok(ProjectMemory::empty(project_id)),
+        }
+    }
+
+    #[tauri::command(async, rename_all = "snake_case")]
+    pub fn project_memory_save(
+        chat: State<'_, ChatState>,
+        memory: ProjectMemory,
+    ) -> R<ProjectMemory> {
+        match chat.memory.as_ref() {
+            Some(store) => store.save(memory),
+            None => Ok(memory),
+        }
     }
 }
 

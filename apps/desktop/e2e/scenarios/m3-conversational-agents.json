@@ -10,7 +10,7 @@
     { "id": "m3-new-chat", "do": "click", "title": "Create a new persistent conversation", "selector": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] button", "text": "+ New", "expect": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] .ag-conv-row" },
     { "id": "m3-type-req", "do": "type", "title": "Type natural-language engineering request", "selector": "textarea[aria-label=\"Engineering instruction\"]", "value": "Inspect design and rename project to M3 Updated Board" },
     { "id": "m3-send", "do": "click", "title": "Send request to test provider", "selector": "footer.ag-chat-composer button.primary", "text": "Send", "expect": "div.ag-proposal-card button.primary", "expectText": "Apply step", "timeout": 30000 },
-    { "id": "m3-tool", "do": "wait", "title": "Read-only tool get_design_summary executed", "selector": "ul[aria-label=\"Tool calls\"] code", "text": "get_design_summary", "shot": false },
+    { "id": "m3-tool", "do": "wait", "title": "Read-only tool get_design_summary executed", "selector": "[aria-label=\"Tool calls\"] code", "text": "get_design_summary", "shot": false },
     { "id": "m3-apply", "do": "click", "title": "Approve and apply proposed step", "selector": "div.ag-proposal-card button.primary", "text": "Apply step", "expect": "div.ag-proposal-card p.ag-notice", "expectText": "Applied" },
     { "id": "m3-rev", "do": "wait", "title": "Project revision incremented to r1", "selector": "header[aria-label=\"Agents context\"] .pill", "text": "r1", "shot": false },
     { "id": "m3-followup-type", "do": "type", "title": "Type follow-up message", "selector": "textarea[aria-label=\"Engineering instruction\"]", "value": "Confirm current state" },
