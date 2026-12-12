@@ -297,14 +297,37 @@ export function ConversationPanel({
           </label>
           <label className="ag-chat-select-label">
             <span>Model</span>
-            <input
-              aria-label="Conversation model"
-              type="text"
-              value={selectedModel}
-              placeholder={activeProvider?.model || "model id"}
-              onChange={(e) => onSelectModel(e.target.value)}
-              disabled={streaming.active || !activeProvider}
-            />
+            {activeProvider?.models && activeProvider.models.length > 0 ? (
+              <select
+                aria-label="Conversation model"
+                value={selectedModel || activeProvModel}
+                onChange={(e) => onSelectModel(e.target.value)}
+                disabled={streaming.active || !activeProvider}
+              >
+                {selectedModel && !activeProvider.models.some((m) => m.id === selectedModel) && (
+                  <option value={selectedModel}>{selectedModel}</option>
+                )}
+                {activeProvModel &&
+                  activeProvModel !== selectedModel &&
+                  !activeProvider.models.some((m) => m.id === activeProvModel) && (
+                    <option value={activeProvModel}>{activeProvModel}</option>
+                  )}
+                {activeProvider.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name ? `${m.name} (${m.id})` : m.id}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                aria-label="Conversation model"
+                type="text"
+                value={selectedModel}
+                placeholder={activeProvider?.model || "model id"}
+                onChange={(e) => onSelectModel(e.target.value)}
+                disabled={streaming.active || !activeProvider}
+              />
+            )}
           </label>
           <label className="ag-chat-select-label">
             <span>Agent</span>

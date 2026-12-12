@@ -151,6 +151,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     domain: null,
   });
   const [selectedOrchTask, setSelectedOrchTask] = useState<OrchestratedTask | null>(null);
+  const prevProviderModelsRef = useRef<Record<string, string>>({});
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -228,10 +229,11 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         convProjectOnly && projectId ? projectId : null,
         convSearch.trim() || undefined,
       );
-      setConversations(Array.isArray(list) ? list : []);
-      if (sel.kind === "conversation" && sel.id === null && Array.isArray(list) && list.length > 0) {
+      const next = Array.isArray(list) ? list : [];
+      setConversations(next);
+      if (sel.kind === "conversation" && sel.id === null && next.length > 0) {
         try {
-          const full = await api.chatGetConversation(list[0].id);
+          const full = await api.chatGetConversation(next[0].id);
           setActiveConv(full);
           setSel({ kind: "conversation", id: full.summary.id });
           if (full.summary.provider_id) setSelectedProviderId(full.summary.provider_id);
@@ -247,24 +249,45 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   }, [convProjectOnly, convSearch, projectId, sel]);
 
-  const loadProvidersAndCaps = useCallback(async () => {
+  // Fast local read of saved provider profiles (safe to run on refresh; spawns no CLIs).
+  const loadProviders = useCallback(async () => {
     try {
       const provs = await api.modelProviders();
-      if (Array.isArray(provs)) {
-        setProviders(provs);
-        setSelectedProviderId((prev) => {
-          if (prev && provs.some((p) => p.id === prev)) return prev;
-          const def = provs.find((p) => p.is_default) ?? provs[0];
-          if (def) {
-            setSelectedModel((m) => m || def.model || "");
-            return def.id;
-          }
-          return prev;
-        });
+      if (!Array.isArray(provs)) return;
+      setProviders(provs);
+      const prevMap = prevProviderModelsRef.current;
+      const nextMap: Record<string, string> = {};
+      for (const p of provs) {
+        nextMap[p.id] = p.model ?? "";
       }
+      prevProviderModelsRef.current = nextMap;
+
+      setSelectedProviderId((prevId) => {
+        const current = provs.find((p) => p.id === prevId);
+        if (current) {
+          const oldModel = prevMap[current.id];
+          const newModel = current.model ?? "";
+          if (oldModel !== undefined && oldModel !== newModel && newModel) {
+            setSelectedModel(newModel);
+          } else {
+            setSelectedModel((m) => m || newModel || current.models?.[0]?.id || "");
+          }
+          return prevId;
+        }
+        const def = provs.find((p) => p.is_default) ?? provs[0];
+        if (def) {
+          setSelectedModel(def.model || def.models?.[0]?.id || "");
+          return def.id;
+        }
+        return "";
+      });
     } catch {
       // Ignore if unavailable
     }
+  }, []);
+
+  // Probes external CLIs + builds capability matrix; called only on initial open & Check again.
+  const loadRuntimeCapabilities = useCallback(async () => {
     try {
       const caps = await api.chatRuntimeCapabilities();
       if (Array.isArray(caps)) setCapabilities(caps);
@@ -274,8 +297,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   }, []);
 
   const refresh = useCallback(async () => {
-    await Promise.all([loadProject(), loadSessions(), loadConversations()]);
-  }, [loadProject, loadSessions, loadConversations]);
+    await Promise.all([loadProject(), loadSessions(), loadConversations(), loadProviders()]);
+  }, [loadProject, loadSessions, loadConversations, loadProviders]);
 
   // Listen to real-time streaming and orchestration events from eak://chat-event
   useEffect(() => {
@@ -385,9 +408,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     if (active && !probed) {
       setProbed(true);
       void probe();
-      void loadProvidersAndCaps();
+      void loadRuntimeCapabilities();
     }
-  }, [active, probed, probe, loadProvidersAndCaps]);
+  }, [active, probed, probe, loadRuntimeCapabilities]);
 
   const selSession = sel.kind === "session" ? (sessions.find((s) => s.id === sel.id) ?? null) : null;
   const selSessionId = selSession?.id ?? null;
@@ -557,8 +580,22 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       const conv = await api.chatGetConversation(id);
       setActiveConv(conv);
       setSel({ kind: "conversation", id: conv.summary.id });
-      if (conv.summary.provider_id) setSelectedProviderId(conv.summary.provider_id);
-      if (conv.summary.model) setSelectedModel(conv.summary.model);
+      const prov = conv.summary.provider_id
+        ? providers.find((p) => p.id === conv.summary.provider_id)
+        : undefined;
+      if (prov) {
+        setSelectedProviderId(prov.id);
+        const savedModel = conv.summary.model ?? "";
+        const validForProv =
+          savedModel &&
+          (!prov.models?.length ||
+            prov.models.some((m) => m.id === savedModel) ||
+            prov.model === savedModel);
+        setSelectedModel(validForProv ? savedModel : (prov.model || prov.models?.[0]?.id || ""));
+      } else if (conv.summary.provider_id && providers.length === 0) {
+        setSelectedProviderId(conv.summary.provider_id);
+        if (conv.summary.model) setSelectedModel(conv.summary.model);
+      }
       setSelectedLeadAgent(conv.summary.lead_agent || "lead");
       setSelectedMode(conv.summary.agent_mode || "manual");
     } catch (e) {
@@ -637,9 +674,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   };
 
   const handleSelectProvider = async (pid: string) => {
+    setChatError(null);
     setSelectedProviderId(pid);
     const p = providers.find((x) => x.id === pid);
-    const nextModel = p?.model ?? "";
+    const nextModel = p?.model || p?.models?.[0]?.id || "";
     setSelectedModel(nextModel);
     if (activeConv) {
       try {
@@ -653,6 +691,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   };
 
   const handleSelectModel = async (m: string) => {
+    setChatError(null);
     setSelectedModel(m);
     if (activeConv) {
       try {
@@ -1359,11 +1398,16 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               />{" "}
               This project only
             </label>
-            {conversations.length === 0 ? (
+            {conversations.length === 0 && !activeConv ? (
               <p className="muted">No saved conversations yet.</p>
             ) : (
-              <ul className="ag-list">
-                {conversations.map((c) => {
+              <ul className="ag-list ag-conv-list">
+                {(conversations.length > 0
+                  ? conversations
+                  : activeConv
+                    ? [activeConv.summary]
+                    : []
+                ).map((c) => {
                   const isSel = sel.kind === "conversation" && sel.id === c.id;
                   return (
                     <li key={c.id} className="ag-conv-item">

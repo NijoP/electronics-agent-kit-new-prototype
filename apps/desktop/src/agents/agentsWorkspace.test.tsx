@@ -119,6 +119,10 @@ beforeEach(() => {
             has_key: true,
             is_default: true,
             extra_headers: [],
+            models: [
+              { id: "nvidia/nemotron-3-ultra-550b-a55b", name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "discovered" },
+              { id: "nvidia/nemotron-3.5-lightning-30b-a3b", name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "discovered" },
+            ],
             status: { state: "connected", detail: "Connected", checked_at: 1000, latency_ms: 120 },
           },
         ];
