@@ -10,6 +10,8 @@
 //! * `sexpr`    – bounded S-expression reader for library interchange files (import groundwork).
 //! * `ir`       – project, schematic, PCB, constraints, manufacturing config.
 //! * `pcb_objects` – PCB arcs, keep-out and constraint regions, cut-outs, text, dimensions (schema v4, ADR-0042).
+//! * `bench`    – bench measurements and rework / failure lessons a person recorded (schema v12,
+//!   ADR-0077).
 //! * `requirements` – the structured requirement record, its catalogue and the completeness and
 //!   blocking evaluator (schema v9, ADR-0057); conflicting values and the domain classification
 //!   entries (schema v11, ADR-0060).
@@ -19,6 +21,7 @@
 //! * `units`    – typed physical quantities (from the earlier EAK prototype; not IR fields).
 //! * `datasheet` – datasheet-aware values, supplier refs, fact labels (not IR fields; ADR-0024).
 
+pub mod bench;
 pub mod builtin;
 pub mod datasheet;
 pub mod geom;
@@ -35,6 +38,7 @@ pub mod requirements;
 pub mod sexpr;
 pub mod units;
 
+pub use bench::{BenchLog, DropMeasurement, Lesson, LessonKind, RecordedMeasurement};
 pub use geom::{Nm, Point, Rect, Rotation};
 pub use graphic::{Graphic, LineStyle, Stroke};
 pub use ir::*;

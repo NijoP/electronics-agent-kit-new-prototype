@@ -45,6 +45,9 @@
 //!   keys; a v10 record has neither, exactly the v11 meaning. Only the version number changes; a
 //!   v11 file is refused by v10 builds, which would silently drop the conflicts and so show a
 //!   disputed value as settled.
+//! * v11 → v12 (ADR-0077): `bench` (bench measurements and rework / failure lessons a person
+//!   recorded) is new and absent means none recorded, exactly the v11 meaning. Only the version
+//!   number changes; a v12 file is refused by v11 builds, which would silently drop the records.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -77,10 +80,10 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v9 → v10 and v10 → v11 only add optional data: the version number is all that
-    // changes.
-    if found <= 10 {
-        raw["schema_version"] = Value::from(11);
+    // v6 → v7 up to v10 → v11 and v11 → v12 only add optional data: the version number is all
+    // that changes.
+    if found <= 11 {
+        raw["schema_version"] = Value::from(12);
     }
     Ok(raw)
 }
@@ -943,6 +946,57 @@ mod tests {
             panic!("integrity must refuse the conflict");
         };
         assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    /// v11 → v12 (ADR-0077): a v11 file loads with an empty bench log, an empty log is not
+    /// written, and a recorded measurement and lesson round-trip byte for byte.
+    #[test]
+    fn v12_bench_log_migrates_and_round_trips() {
+        use crate::bench::{DropMeasurement, Lesson, LessonKind, RecordedMeasurement};
+        let plain = Project::new("v11-board");
+        let json = to_json(&plain);
+        assert!(!json.contains("\"bench\""), "an empty log is omitted");
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(11);
+        let p = from_json(&v.to_string()).expect("v11 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert!(p.bench.is_empty());
+        assert_eq!(p, plain);
+
+        let mut q = Project::new("v12-board");
+        q.bench.measurements.push(RecordedMeasurement {
+            measurement: DropMeasurement {
+                board_serial: "SN-1".into(),
+                revision: 4,
+                input_sha256: "ab".repeat(32),
+                net: "+5V".into(),
+                to: "J2.1".into(),
+                current_a: 1.5,
+                measured_v: 0.031,
+                uncertainty_v: 0.002,
+                instrument: "bench DMM".into(),
+                operator: "A. Engineer".into(),
+                measured_at: "2026-12-01T10:00Z".into(),
+            },
+            recorded_revision: 5,
+            recorded_at_ms: 1_795_000_000_000,
+        });
+        q.bench.lessons.push(Lesson {
+            id: "lsn_1".into(),
+            kind: LessonKind::Rework,
+            text: "C7 lifted and re-soldered".into(),
+            board_serial: Some("SN-1".into()),
+            finding_ids: vec![],
+            author: "A. Engineer".into(),
+            recorded_revision: 6,
+            recorded_at_ms: 1_795_000_000_001,
+        });
+        let json = to_json(&q);
+        let back = from_json(&json).expect("a v12 project loads");
+        assert_eq!(back, q);
+        assert_eq!(json, to_json(&back));
+        assert_eq!(q.bench.at(5).lessons.len(), 0);
+        assert_eq!(q.bench.at(5).measurements.len(), 1);
     }
 
     #[test]

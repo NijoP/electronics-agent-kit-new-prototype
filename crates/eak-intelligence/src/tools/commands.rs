@@ -159,6 +159,25 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Remove a rail or interface and its recorded fields. Refused while a rail is generated from it or a DERIVED value names one of its fields.",
             obj(&[("item_id", string("requirement item id"))], &["item_id"]),
         ),
+        RecordBenchMeasurement { .. } => (
+            D::Project,
+            "Record one DC drop a person measured on a board (M9.8): board serial, the revision and input_sha256 of the package it was built from, net, sink pad (REFDES.PAD), current, measured volts with the measurement's own uncertainty, instrument, operator and time. Only a person: an agent's call is refused. EAK stores the record as given; bench_compare compares it with the predicted drop.",
+            obj(&[("measurement", drop_measurement())], &["measurement"]),
+        ),
+        RecordLesson { .. } => (
+            D::Project,
+            "Record a rework, failure or observation lesson from a board (M9.8), optionally with the board serial and the check finding ids it concerns. Only a person: an agent's call is refused.",
+            obj(
+                &[
+                    ("kind", enumeration(&["rework", "failure", "observation"], "lesson kind")),
+                    ("text", string("what was done, what failed or what was seen")),
+                    ("board_serial", nullable(string("board the lesson comes from"))),
+                    ("finding_ids", array(string("finding id"), "check findings the lesson concerns")),
+                    ("author", string("the person recording it")),
+                ],
+                &["kind", "text", "author"],
+            ),
+        ),
         ImportLibraryComponent { .. } => (
             D::Library,
             "Copy a built-in library component into the project library.",
@@ -983,6 +1002,28 @@ pub fn command_samples() -> Vec<Command> {
         DeleteRequirementItem {
             item_id: "rail_3v3".into(),
         },
+        RecordBenchMeasurement {
+            measurement: Box::new(DropMeasurement {
+                board_serial: "SN-1".into(),
+                revision: 4,
+                input_sha256: "ab".repeat(32),
+                net: "+5V".into(),
+                to: "J2.1".into(),
+                current_a: 1.5,
+                measured_v: 0.031,
+                uncertainty_v: 0.002,
+                instrument: "bench DMM".into(),
+                operator: "A. Engineer".into(),
+                measured_at: "2026-12-01T10:00Z".into(),
+            }),
+        },
+        RecordLesson {
+            kind: LessonKind::Rework,
+            text: "C7 lifted and re-soldered".into(),
+            board_serial: Some("SN-1".into()),
+            finding_ids: vec!["DRC-008-0123456789ab".into()],
+            author: "A. Engineer".into(),
+        },
         ImportLibraryComponent {
             component_id: "c".into(),
         },
@@ -1522,8 +1563,9 @@ mod tests {
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 99);
+        // ClassifyDomain of ADR-0060, and the 2 schema-v12 bench commands of ADR-0077); keep in step
+        // with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 101);
         for t in &tools {
             assert!(t
                 .spec
