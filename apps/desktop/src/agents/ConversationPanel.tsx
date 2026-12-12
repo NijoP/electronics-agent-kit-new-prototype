@@ -244,7 +244,9 @@ export function ConversationPanel({
             : null;
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    if (typeof endRef.current?.scrollIntoView === "function") {
+      endRef.current.scrollIntoView({ block: "end" });
+    }
   }, [conversation?.messages.length, streaming.text, streaming.activeTools.length]);
 
   const submit = async () => {
