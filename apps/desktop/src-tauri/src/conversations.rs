@@ -19,7 +19,7 @@ use eak_intelligence::{
     Agent, AgentConfig, AgentEvent, AgentMode, AgentOutcome, AgentStreamEvent, CancelToken,
     DenyAll, Provider, StreamEvent,
 };
-use eak_runtime::Engine;
+use eak_runtime::{Actor, Approval, Engine, OperationClass};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -338,11 +338,24 @@ pub fn send_message_with_provider(
         None
     };
 
+    let pre_authorization = (mode == AgentMode::Autonomous).then(|| Approval {
+        approved_by: Actor::human().label(),
+        max_class: OperationClass::EngineeringImpacting,
+        note: "Scoped autonomous mode in Agents workspace (non-destructive)".into(),
+    });
+    let max_turns = if mode == AgentMode::Autonomous {
+        32
+    } else {
+        16
+    };
+
     let mut agent = Agent::with_transcript(
         provider,
         AgentConfig {
             name: AGENT_NAME.into(),
             mode,
+            pre_authorization,
+            max_turns,
             system_suffix,
             ..AgentConfig::default()
         },
@@ -350,45 +363,51 @@ pub fn send_message_with_provider(
     );
 
     let mut tool_records: Vec<ToolCallRecord> = Vec::new();
-    let run =
+    let mut handle_stream = |ev: AgentStreamEvent| match ev {
+        AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
+            send_ev(ChatEventKind::TextDelta { text });
+        }
+        AgentStreamEvent::Stream(StreamEvent::ThinkingDelta { text }) => {
+            send_ev(ChatEventKind::ThinkingDelta { text });
+        }
+        AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
+            send_ev(ChatEventKind::ToolCallStarted { id, name });
+        }
+        AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
+            call_id,
+            name,
+            is_error,
+        }) => {
+            tool_records.push(ToolCallRecord {
+                id: call_id.clone(),
+                name: name.clone(),
+                is_error,
+                summary: String::new(),
+            });
+            send_ev(ChatEventKind::ToolExecuted {
+                call_id,
+                name,
+                is_error,
+            });
+        }
+        AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
+            send_ev(ChatEventKind::PlanStepRecorded { step, command });
+        }
+        AgentStreamEvent::Lifecycle(_) => {}
+    };
+    let run = if mode == AgentMode::Autonomous && project_id.is_some() {
+        s.with_engine(|live| {
+            agent.run_streaming(live, prompt, &mut DenyAll, &cancel, &mut handle_stream)
+        })?
+    } else {
         agent.run_streaming(
             &mut engine_copy,
             prompt,
             &mut DenyAll,
             &cancel,
-            &mut |ev| match ev {
-                AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
-                    send_ev(ChatEventKind::TextDelta { text });
-                }
-                AgentStreamEvent::Stream(StreamEvent::ThinkingDelta { text }) => {
-                    send_ev(ChatEventKind::ThinkingDelta { text });
-                }
-                AgentStreamEvent::Stream(StreamEvent::ToolCallStarted { id, name }) => {
-                    send_ev(ChatEventKind::ToolCallStarted { id, name });
-                }
-                AgentStreamEvent::Lifecycle(AgentEvent::ToolExecuted {
-                    call_id,
-                    name,
-                    is_error,
-                }) => {
-                    tool_records.push(ToolCallRecord {
-                        id: call_id.clone(),
-                        name: name.clone(),
-                        is_error,
-                        summary: String::new(),
-                    });
-                    send_ev(ChatEventKind::ToolExecuted {
-                        call_id,
-                        name,
-                        is_error,
-                    });
-                }
-                AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
-                    send_ev(ChatEventKind::PlanStepRecorded { step, command });
-                }
-                AgentStreamEvent::Lifecycle(_) => {}
-            },
-        );
+            &mut handle_stream,
+        )
+    };
     chat.clear_cancel(conversation_id);
 
     let proposal = if !run.plan.is_empty() {
@@ -640,7 +659,7 @@ pub mod cmd {
             .map_err(|e| {
                 format!("Model provider is not ready: {e}. Open Model settings to configure it.")
             })?;
-        super::send_message_with_provider(
+        let res = super::send_message_with_provider(
             &session,
             &ai,
             &chat,
@@ -653,7 +672,18 @@ pub mod cmd {
             |payload| {
                 let _ = app.emit(CHAT_EVENT, &payload);
             },
-        )
+        )?;
+        if res.run.tasks.iter().any(|t| {
+            t.revision_after
+                .is_some_and(|after| after > res.run.base_revision)
+        }) {
+            if let Ok(Some(ch)) = session.with_engine(|e| {
+                crate::sync::revision_change(e, res.run.base_revision, "agent", None)
+            }) {
+                let _ = app.emit(crate::sync::REVISION_EVENT, &ch);
+            }
+        }
+        Ok(res)
     }
 
     #[tauri::command(async, rename_all = "snake_case")]
