@@ -529,58 +529,52 @@ const handlers = {
           const parsed = JSON.parse(body || "{}");
           const msgs = parsed.messages ?? [];
           const last = msgs[msgs.length - 1] ?? {};
-          let reply;
+          let text = "";
+          let toolCall = null;
           if (last.role === "tool") {
             const hadSummary = msgs.some((m) => m.role === "assistant" && m.tool_calls?.some((t) => t.function?.name === "get_design_summary"));
             const hadSet = msgs.some((m) => m.role === "assistant" && m.tool_calls?.some((t) => t.function?.name === "SetProjectName"));
             if (hadSummary && !hadSet) {
-              reply = {
-                id: "cmpl_2",
-                choices: [{
-                  index: 0,
-                  finish_reason: "tool_calls",
-                  message: {
-                    role: "assistant",
-                    content: "Proposing project rename.",
-                    tool_calls: [{ id: "call_set", type: "function", function: { name: "SetProjectName", arguments: JSON.stringify({ name: "M3 Updated Board" }) } }],
-                  },
-                }],
-              };
+              text = "Proposing project rename.";
+              toolCall = { id: "call_set", type: "function", function: { name: "SetProjectName", arguments: JSON.stringify({ name: "M3 Updated Board" }) } };
             } else {
-              reply = {
-                id: "cmpl_3",
-                choices: [{
-                  index: 0,
-                  finish_reason: "stop",
-                  message: { role: "assistant", content: "I inspected the design summary and proposed renaming the project to M3 Updated Board." },
-                }],
-              };
+              text = "I inspected the design summary and proposed renaming the project to M3 Updated Board.";
             }
           } else if (String(last.content ?? "").toLowerCase().includes("rename")) {
-            reply = {
-              id: "cmpl_1",
+            text = "Inspecting project first.";
+            toolCall = { id: "call_sum", type: "function", function: { name: "get_design_summary", arguments: "{}" } };
+          } else {
+            text = "Confirmed: the conversation context and updated project state are active.";
+          }
+
+          if (parsed.stream) {
+            res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+            if (text) {
+              res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: text } }] })}\n\n`);
+            }
+            if (toolCall) {
+              res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...toolCall }] }, finish_reason: "tool_calls" }] })}\n\n`);
+            } else {
+              res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+            }
+            res.write("data: [DONE]\n\n");
+            res.end();
+          } else {
+            const reply = {
+              id: "cmpl_mock",
               choices: [{
                 index: 0,
-                finish_reason: "tool_calls",
+                finish_reason: toolCall ? "tool_calls" : "stop",
                 message: {
                   role: "assistant",
-                  content: "Inspecting project first.",
-                  tool_calls: [{ id: "call_sum", type: "function", function: { name: "get_design_summary", arguments: "{}" } }],
+                  content: text,
+                  ...(toolCall ? { tool_calls: [toolCall] } : {}),
                 },
               }],
             };
-          } else {
-            reply = {
-              id: "cmpl_followup",
-              choices: [{
-                index: 0,
-                finish_reason: "stop",
-                message: { role: "assistant", content: "Confirmed: the conversation context and updated project state are active." },
-              }],
-            };
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(reply));
           }
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(reply));
         });
         return;
       }
