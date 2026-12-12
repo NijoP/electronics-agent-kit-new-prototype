@@ -106,6 +106,21 @@ pub fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
                 &["text_path", "manufacturer"],
             ),
         ),
+        (
+            "library_verify_pinout",
+            "Pinout verification (M5.5): read the pin table from a datasheet's extracted text (absolute .txt path, form feed = page break) and check a component definition against it pad by pad: PP-006 every datasheet pin has a footprint pad, every pad a datasheet pin, and the symbol pins mapped onto each pad carry the datasheet name (case and punctuation ignored, A/B alternates match; GND vs VSS counts as different); PP-007 pad count matches and the footprint name names the stated package (otherwise requires human approval; no package stated is unknown). An empty pin table is unknown, never pass. Also returns PP-001..PP-005 for the definition and the extraction with skipped rows. Writes nothing.",
+            obj(
+                json!({
+                    "text_path": s("absolute path of the extracted text (.txt)"),
+                    "manufacturer": s("manufacturer of the documented part"),
+                    "component_id": s("component definition (project library or built-in) to check"),
+                    "package": s("optional package the pin table is for, e.g. SOT-23-5"),
+                    "mpn": s("optional part number the document covers"),
+                    "revision": s("optional document revision label"),
+                }),
+                &["text_path", "manufacturer", "component_id"],
+            ),
+        ),
     ]
 }
 
@@ -276,7 +291,8 @@ fn one_ref(args: &Value, k: &str) -> Result<PartRef, String> {
 }
 
 /// `library_datasheet_extract`: read the extracted text the user named and return the extraction.
-fn datasheet_extract(args: &Value) -> Result<Value, String> {
+/// The extracted datasheet text `text_path` names, and the document facts in `args`.
+fn datasheet_input(args: &Value) -> Result<(String, String, datasheet::DocumentMeta), String> {
     let text_path = args
         .get("text_path")
         .and_then(Value::as_str)
@@ -317,13 +333,44 @@ fn datasheet_extract(args: &Value) -> Result<Value, String> {
         mpn: opt("mpn"),
         revision: opt("revision"),
     };
+    Ok((text_path.to_string(), text, meta))
+}
+
+fn datasheet_extract(args: &Value) -> Result<Value, String> {
+    let (text_path, text, meta) = datasheet_input(args)?;
     let x = datasheet::extract(&text, &meta)?;
     Ok(json!({"result": to_json(&x)?, "text_path": text_path}))
+}
+
+/// `library_verify_pinout`: the pin table of the datasheet text against a component definition
+/// (PP-006, PP-007), with PP-001..PP-005 of the definition alongside.
+fn verify_pinout(engine: &Engine, args: &Value) -> Result<Value, String> {
+    let (text_path, text, meta) = datasheet_input(args)?;
+    let id = args
+        .get("component_id")
+        .and_then(Value::as_str)
+        .ok_or("component_id is required")?;
+    let def = component(engine, Some(id))?.ok_or("component_id is required")?;
+    let package = args.get("package").and_then(Value::as_str);
+    let x = datasheet::extract_pinout(&text, &meta, package)?;
+    let pinout = eak_validation::pinout::verify(&def, &x.pinout);
+    let pin_pad = eak_validation::pin_pad::verify(&def);
+    Ok(json!({
+        "result": {
+            "pinout": to_json(&pinout)?,
+            "pin_pad": to_json(&pin_pad)?,
+            "extraction": to_json(&x)?,
+        },
+        "text_path": text_path,
+    }))
 }
 
 pub fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, String> {
     if name == "library_datasheet_extract" {
         return datasheet_extract(args);
+    }
+    if name == "library_verify_pinout" {
+        return verify_pinout(engine, args);
     }
     let now = now_s();
     let sources = Sources::open(args, now)?;
@@ -433,7 +480,7 @@ mod tests {
     #[test]
     fn every_library_tool_is_named_and_has_an_object_schema() {
         let specs = tool_specs();
-        assert_eq!(specs.len(), 5);
+        assert_eq!(specs.len(), 6);
         for (name, _, schema) in specs {
             assert!(name.starts_with("library_"));
             assert_eq!(schema["type"], "object");
@@ -557,6 +604,59 @@ mod tests {
         assert!(read(&engine, "library_datasheet_extract", &pdf).is_err());
         let no_maker = json!({"text_path": path.to_string_lossy()});
         assert!(read(&engine, "library_datasheet_extract", &no_maker).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn verify_pinout_checks_a_definition_against_the_text_pin_table() {
+        let def = eak_core::builtin::components()
+            .into_iter()
+            .find(|c| {
+                c.symbol.pins.len() >= 3
+                    && !c.pin_map.is_empty()
+                    && c.symbol.pins.iter().all(|p| {
+                        let n = p.name.trim();
+                        !n.is_empty() && n.len() <= 12 && !n.contains("  ")
+                    })
+            })
+            .expect("a built-in part with named pins");
+        // A pin table written for this test from the definition itself.
+        let mut text = format!(
+            "Pin Configuration and Functions\n{:<16}{:<8}\n",
+            "NAME", "NO."
+        );
+        let mut listed = std::collections::BTreeSet::new();
+        for pin in &def.symbol.pins {
+            for pad in def.pin_map.get(&pin.number).into_iter().flatten() {
+                text.push_str(&format!("{:<16}{pad}\n", pin.name.trim()));
+                listed.insert(pad.clone());
+            }
+        }
+        for pad in &def.footprint.pads {
+            let n = pad.number.trim();
+            if !n.is_empty() && !n.starts_with("MP") && !listed.contains(n) {
+                text.push_str(&format!("{:<16}{n}\n", "NC"));
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("eak-harness-pinout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pins.txt");
+        std::fs::write(&path, text).unwrap();
+        let engine = Engine::in_memory(eak_core::Project::new("pins"));
+        let args = json!({
+            "text_path": path.to_string_lossy(),
+            "manufacturer": "Example Semi",
+            "component_id": def.id,
+        });
+        let v = read(&engine, "library_verify_pinout", &args).unwrap();
+        let rules = &v["result"]["pinout"]["rule_results"];
+        assert_eq!(rules[0]["rule_id"], "PP-006");
+        assert_eq!(rules[0]["state"], "PASS", "{v}");
+        assert_eq!(rules[1]["state"], "UNKNOWN", "no package stated");
+        assert!(v["result"]["pin_pad"]["rule_results"].is_array());
+        let mut bad = args.clone();
+        bad["component_id"] = json!("no-such-part");
+        assert!(read(&engine, "library_verify_pinout", &bad).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }
