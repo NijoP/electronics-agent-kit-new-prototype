@@ -252,16 +252,41 @@ pub fn send_message_with_provider(
         return Err("empty message".into());
     }
     let existing = chat.store.get(conversation_id)?;
-    let (project_id, revision_before, mut engine_copy) = match s.with_engine(|e| {
-        (
-            Some(e.project().id.clone()),
-            e.project().revision,
-            Engine::in_memory(e.project().clone()),
-        )
-    }) {
+    let (project_id, project_name, project_dir, revision_before, mut engine_copy) = match s
+        .with_engine(|e| {
+            let p = e.project();
+            (
+                Some(p.id.clone()),
+                Some(p.name.clone()),
+                e.dir().map(|d| d.display().to_string()),
+                p.revision,
+                Engine::in_memory(p.clone()),
+            )
+        }) {
         Ok(tuple) => tuple,
-        Err(_) => (None, 0, Engine::in_memory(Project::new("No project open"))),
+        Err(_) => (
+            None,
+            None,
+            None,
+            0,
+            Engine::in_memory(Project::new("No project open")),
+        ),
     };
+    if existing.summary.project_id.is_none() && project_id.is_some() {
+        let _ = chat.store.bind_project(
+            conversation_id,
+            project_id.clone(),
+            project_name,
+            project_dir,
+        );
+    }
+    if provider_id.is_some() || model.is_some() {
+        let _ = chat
+            .store
+            .set_model(conversation_id, provider_id.clone(), model.clone());
+    }
+    let _ = chat.store.pop_failed_turn(conversation_id, prompt);
+    let prior_transcript = existing.transcript.clone();
 
     let user_msg = ConversationMessage {
         id: next_id("msg"),
@@ -443,7 +468,16 @@ pub fn send_message_with_provider(
             "refused",
             Some("provider refused the request".into()),
         ),
-        AgentOutcome::ProviderFailed(err) => (TaskRunStatus::Failed, "failed", Some(err.clone())),
+        AgentOutcome::ProviderFailed(err) => {
+            let msg = if err.contains("HTTP 404") {
+                format!(
+                    "{err} (check that the selected model is supported by the selected provider)"
+                )
+            } else {
+                err.clone()
+            };
+            (TaskRunStatus::Failed, "failed", Some(msg))
+        }
     };
 
     let final_task_status = match run_status {
@@ -490,10 +524,14 @@ pub fn send_message_with_provider(
         revision_after: Some(run.revision_after),
     };
 
+    let next_transcript = match run_status {
+        TaskRunStatus::Completed => agent.transcript().to_vec(),
+        _ => prior_transcript,
+    };
     let updated_conv = chat.store.append_message(
         conversation_id,
         assistant_msg.clone(),
-        Some(agent.transcript().to_vec()),
+        Some(next_transcript),
         Some(run.revision_after),
     )?;
 

@@ -437,6 +437,67 @@ impl ConversationStore {
         Ok(summary)
     }
 
+    pub fn bind_project(
+        &self,
+        id: &str,
+        project_id: Option<String>,
+        project_name: Option<String>,
+        project_dir: Option<String>,
+    ) -> Result<ConversationSummary, String> {
+        validate_id(id)?;
+        let summary = {
+            let mut map = self
+                .guard
+                .lock()
+                .map_err(|_| "conversation store poisoned".to_string())?;
+            let conv = map
+                .get_mut(id)
+                .ok_or_else(|| format!("conversation '{id}' not found"))?;
+            if conv.summary.project_id.is_none() && project_id.is_some() {
+                conv.summary.project_id = project_id;
+                conv.summary.project_name = project_name;
+                conv.summary.project_dir = project_dir;
+                conv.summary.updated_at_ms = now_ms();
+                self.persist_one(conv)?;
+            }
+            conv.summary.clone()
+        };
+        self.write_index()?;
+        Ok(summary)
+    }
+
+    /// If the last turn ended with a failed assistant reply for `prompt`, remove that failed
+    /// assistant + duplicate user message so retrying does not duplicate messages.
+    pub fn pop_failed_turn(&self, id: &str, prompt: &str) -> Result<bool, String> {
+        validate_id(id)?;
+        let popped = {
+            let mut map = self
+                .guard
+                .lock()
+                .map_err(|_| "conversation store poisoned".to_string())?;
+            let conv = map
+                .get_mut(id)
+                .ok_or_else(|| format!("conversation '{id}' not found"))?;
+            let len = conv.messages.len();
+            let should_pop = len >= 2
+                && conv.messages[len - 1].role == MessageRole::Assistant
+                && conv.messages[len - 1].outcome.as_deref() == Some("failed")
+                && conv.messages[len - 2].role == MessageRole::User
+                && conv.messages[len - 2].text.trim() == prompt.trim();
+            if should_pop {
+                conv.messages.truncate(len - 2);
+                conv.summary.message_count = conv.messages.len();
+                conv.summary.updated_at_ms = now_ms();
+                self.persist_one(conv)?;
+            }
+            should_pop
+        };
+        if popped {
+            self.write_index()?;
+        }
+        Ok(popped)
+    }
+
     pub fn set_mode(&self, id: &str, mode: AgentMode) -> Result<ConversationSummary, String> {
         validate_id(id)?;
         let summary = {
@@ -1060,5 +1121,72 @@ mod tests {
         let invalidated = invalidate_stale_tasks(&mut write_tasks, 6);
         assert_eq!(invalidated, 1);
         assert_eq!(write_tasks[1].status, OrchestratedTaskStatus::Invalidated);
+    }
+
+    #[test]
+    fn bind_project_and_pop_failed_turn_work() {
+        let store = ConversationStore::in_memory();
+        let c = store
+            .create(Some("Pre-project chat"), None, None, None, None, None)
+            .unwrap();
+        assert!(c.summary.project_id.is_none());
+
+        let bound = store
+            .bind_project(
+                &c.summary.id,
+                Some("prj_1".into()),
+                Some("stm32".into()),
+                Some("/tmp/stm32".into()),
+            )
+            .unwrap();
+        assert_eq!(bound.project_id.as_deref(), Some("prj_1"));
+
+        store
+            .append_message(
+                &c.summary.id,
+                ConversationMessage {
+                    id: "u1".into(),
+                    role: MessageRole::User,
+                    text: "continue".into(),
+                    timestamp_ms: 1,
+                    provider_id: None,
+                    model: None,
+                    agent_role: None,
+                    tool_calls: vec![],
+                    proposal_ids: vec![],
+                    outcome: None,
+                    error: None,
+                    revision_before: None,
+                    revision_after: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .append_message(
+                &c.summary.id,
+                ConversationMessage {
+                    id: "a1".into(),
+                    role: MessageRole::Assistant,
+                    text: "HTTP 404".into(),
+                    timestamp_ms: 2,
+                    provider_id: None,
+                    model: None,
+                    agent_role: None,
+                    tool_calls: vec![],
+                    proposal_ids: vec![],
+                    outcome: Some("failed".into()),
+                    error: Some("HTTP 404".into()),
+                    revision_before: None,
+                    revision_after: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert!(store.pop_failed_turn(&c.summary.id, "continue").unwrap());
+        assert_eq!(store.get(&c.summary.id).unwrap().messages.len(), 0);
     }
 }
