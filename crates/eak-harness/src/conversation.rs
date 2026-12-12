@@ -265,7 +265,7 @@ impl ConversationStore {
             .map_err(|_| "conversation store poisoned".to_string())?;
         let mut summaries: Vec<ConversationSummary> =
             map.values().map(|c| c.summary.clone()).collect();
-        summaries.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
         atomic_write_json(&dir.join("index.json"), &ConversationIndex { conversations: summaries })
     }
 
@@ -345,7 +345,7 @@ impl ConversationStore {
             })
             .map(|c| c.summary.clone())
             .collect();
-        out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        out.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
         Ok(out)
     }
 

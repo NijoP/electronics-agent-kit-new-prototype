@@ -115,7 +115,7 @@ beforeEach(() => {
             provider: "nvidia_nim",
             base_url: "https://integrate.api.nvidia.com/v1",
             model: "nvidia/nemotron-3-ultra-550b-a55b",
-            requires_key: true,
+            needs_key: true,
             has_key: true,
             is_default: true,
             extra_headers: [],
@@ -349,6 +349,7 @@ describe("Agents workspace", () => {
 
   it("Request changes answers on the WEFT bus and discards the proposal (nothing is applied)", async () => {
     mount();
+    fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     const needs = within(await screen.findByRole("region", { name: "Needs you now" }));
     fireEvent.click(await needs.findByRole("button", { name: "Request changes" }));
     await screen.findByText(/Proposal prop-1 sent back/);
@@ -386,13 +387,13 @@ describe("Agents workspace", () => {
     expect(calls.some((c) => c.cmd === "ai_accept" && c.args.step_id === 201)).toBe(true);
 
     const convSection = within(screen.getByRole("region", { name: "Conversations" }));
-    fireEvent.click(convSection.getByRole("button", { name: /Rename / }));
+    fireEvent.click(convSection.getByTitle("Rename conversation"));
     const renameInput = convSection.getByRole("textbox", { name: "Rename conversation" });
     fireEvent.change(renameInput, { target: { value: "Power review chat" } });
     fireEvent.click(convSection.getByRole("button", { name: "Save" }));
     await convSection.findByRole("button", { name: /Power review chat/ });
 
-    fireEvent.click(convSection.getByRole("button", { name: /Delete Power review chat/ }));
+    fireEvent.click(convSection.getByTitle("Delete conversation"));
     fireEvent.click(convSection.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(Object.keys(conversationsMap)).toHaveLength(0));
   });

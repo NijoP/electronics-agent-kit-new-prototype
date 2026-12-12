@@ -23,11 +23,21 @@ use eak_runtime::Engine;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use uuid::Uuid;
 
 pub const CHAT_EVENT: &str = "eak://chat-event";
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id(prefix: &str) -> String {
+    format!(
+        "{prefix}_{}_{}",
+        now_ms(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -161,16 +171,25 @@ pub fn runtime_capabilities(
     let mut out = Vec::new();
     if let Ok(providers) = models.list() {
         for p in providers {
-            let authenticated = p.status.state == StatusState::Connected || p.has_key || !p.requires_key;
-            let has_model = !p.model.trim().is_empty();
-            let status_text = match p.status.state {
+            let authenticated = p.profile.status.state == StatusState::Connected
+                || p.profile.status.state == StatusState::Authenticated
+                || p.has_key
+                || !p.needs_key;
+            let model_str = p.profile.model.clone().unwrap_or_default();
+            let has_model = !model_str.trim().is_empty();
+            let status_text = match p.profile.status.state {
                 StatusState::Connected => "Connected".into(),
+                StatusState::Authenticated => "Key accepted".into(),
                 StatusState::Failed => format!(
                     "Failed: {}",
-                    p.status.detail.clone().unwrap_or_else(|| "check settings".into())
+                    p.profile
+                        .status
+                        .message
+                        .clone()
+                        .unwrap_or_else(|| "check settings".into())
                 ),
-                StatusState::NotTested => {
-                    if p.requires_key && !p.has_key {
+                StatusState::Untested => {
+                    if p.needs_key && !p.has_key {
                         "API key required".into()
                     } else if !has_model {
                         "Choose a model".into()
@@ -180,11 +199,11 @@ pub fn runtime_capabilities(
                 }
             };
             out.push(RuntimeCapabilityEntry {
-                id: format!("provider:{}", p.id),
-                label: p.label,
+                id: format!("provider:{}", p.profile.id),
+                label: p.profile.label.clone(),
                 kind: RuntimeKind::NativeProvider,
-                provider_id: Some(p.id),
-                model: if has_model { Some(p.model) } else { None },
+                provider_id: Some(p.profile.id),
+                model: if has_model { Some(model_str) } else { None },
                 status_text,
                 capabilities: RuntimeCapabilities::native_provider(
                     authenticated,
@@ -249,7 +268,7 @@ pub fn send_message_with_provider(
     };
 
     let user_msg = ConversationMessage {
-        id: format!("msg_{}", Uuid::new_v4().simple()),
+        id: next_id("msg"),
         role: MessageRole::User,
         text: prompt.trim().to_string(),
         timestamp_ms: now_ms(),
@@ -266,7 +285,7 @@ pub fn send_message_with_provider(
     chat.store
         .append_message(conversation_id, user_msg, None, Some(revision_before))?;
 
-    let run_id = format!("run_{}", Uuid::new_v4().simple());
+    let run_id = next_id("run");
     let domain = classify_request_domain(prompt).to_string();
     let mut tasks = plan_tasks(prompt, revision_before, model.as_deref());
     let mut run_rec = TaskRunRecord {
@@ -442,7 +461,7 @@ pub fn send_message_with_provider(
     };
 
     let assistant_msg = ConversationMessage {
-        id: format!("msg_{}", Uuid::new_v4().simple()),
+        id: next_id("msg"),
         role: MessageRole::Assistant,
         text: assistant_text,
         timestamp_ms: now_ms(),
@@ -531,8 +550,15 @@ pub mod cmd {
         } else if let Ok(list) = models.list() {
             if let Some(def) = list.iter().find(|p| p.is_default).or_else(|| list.first()) {
                 (
-                    Some(def.id.clone()),
-                    model.or_else(|| (!def.model.is_empty()).then(|| def.model.clone())),
+                    Some(def.profile.id.clone()),
+                    model.or_else(|| {
+                        def.profile
+                            .model
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty())
+                            .map(str::to_string)
+                    }),
                 )
             } else {
                 (None, model)
