@@ -949,6 +949,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let via_unknown = via_current(p, &mut f);
     // DRC-028: DC voltage drop along the routed copper.
     let drop_unknown = voltage_drop(p, &mut f);
+    // DRC-029..031: IEC-style creepage/clearance, thermal power density, and requirements traceability.
+    let iec_unknown = crate::requirements::iec_creepage_clearance(p, &mut f);
+    let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
+    let req_trace = crate::requirements::trace_requirements(p, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
@@ -997,6 +1001,24 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             c.temp_rise_c
         ),
         pathres::SOURCE_PATH,
+    ));
+    rules.push(rule(
+        "DRC-029",
+        "IEC-style creepage and clearance",
+        "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude",
+        "IEC-60664-1 (table not verified against standard text)",
+    ));
+    rules.push(rule(
+        "DRC-030",
+        "Thermal power density",
+        "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget",
+        "EAK thermal heuristic",
+    ));
+    rules.push(rule(
+        "DRC-031",
+        "Executable requirements traceability",
+        "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB",
+        "EAK RequirementSet",
     ));
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
@@ -1050,6 +1072,19 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
     if let Some(why) = drop_unknown {
         report = report.degrade("DRC-028", CheckState::Unknown, &why);
+    }
+    if let Some(why) = iec_unknown {
+        report = report.degrade("DRC-029", CheckState::Unknown, &why);
+    }
+    if let Some(why) = thermal_unknown {
+        report = report.degrade("DRC-030", CheckState::Unknown, &why);
+    }
+    if !req_trace.unknown_reasons.is_empty() {
+        report = report.degrade(
+            "DRC-031",
+            CheckState::Unknown,
+            &req_trace.unknown_reasons.join("; "),
+        );
     }
     if let Some(why) = eak_engineering::clearance::spacing_unknown(c) {
         report = report.degrade("DRC-002", CheckState::Unknown, &why);

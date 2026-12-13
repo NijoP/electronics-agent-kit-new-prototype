@@ -36,3 +36,14 @@ jobs:
           echo "### Validation Golden Checks" >> "$GITHUB_STEP_SUMMARY"
           echo "- Suites: \`voltage_drop\`, \`clearance_matrix\`, \`stackup\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Duration: ${ms} ms" >> "$GITHUB_STEP_SUMMARY"
+
+  differential-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cross-check Gerber, Excellon, and IPC-D-356 against independent reference parser
+        run: cargo test -p eak-manufacturing --locked --test differential_verify
+      - name: Run executable requirements traceability & IEC/thermal checks
+        run: cargo test -p eak-validation --locked --lib requirements::tests

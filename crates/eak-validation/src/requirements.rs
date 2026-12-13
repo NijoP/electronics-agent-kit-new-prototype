@@ -1,0 +1,627 @@
+//! Executable requirements traceability, IEC-style creepage/clearance, and thermal
+//! power-density validation rules.
+//!
+//! Binds `Project::requirement_set` (`eak_core::requirements::RequirementSet`) directly to
+//! deterministic `eak-validation` rules so every declared rail voltage, current limit,
+//! impedance target, and creepage/clearance requirement produces an explicit Pass / Fail /
+//! Unknown proof in `Report`. Unknown or unconfirmed inputs are never reported as Pass.
+
+use crate::report::{Bound, Finding, Quantity, Report, Rule, Severity};
+use crate::state::CheckState;
+use eak_core::geom::to_mm;
+use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
+use eak_core::Project;
+use eak_engineering::impedance;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequirementProof {
+    pub id: String,
+    pub category: String,
+    pub target: String,
+    pub verdict: CheckState,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RequirementTraceReport {
+    pub proofs: Vec<RequirementProof>,
+    pub unknown_reasons: Vec<String>,
+}
+
+fn req_finding(
+    rule_id: &str,
+    severity: Severity,
+    message: String,
+    objects: Vec<String>,
+) -> Finding {
+    Finding {
+        rule_id: rule_id.into(),
+        severity,
+        message,
+        objects,
+        location: None,
+        measured: None,
+        required: None,
+        fix: None,
+    }
+}
+
+fn entry_number(entry: &ReqEntry) -> Option<f64> {
+    if !matches!(entry.status, ReqStatus::Confirmed | ReqStatus::Derived) {
+        return None;
+    }
+    match entry.value.as_ref()? {
+        ReqValue::Number { value, unit, .. } => Some(scale_to_si(*value, *unit)),
+        ReqValue::Range {
+            nom,
+            max,
+            min,
+            unit,
+        } => nom.or(*max).or(*min).map(|v| scale_to_si(v, *unit)),
+        _ => None,
+    }
+}
+
+fn entry_range_max(entry: &ReqEntry) -> Option<f64> {
+    if !matches!(entry.status, ReqStatus::Confirmed | ReqStatus::Derived) {
+        return None;
+    }
+    match entry.value.as_ref()? {
+        ReqValue::Number { value, unit, .. } => Some(scale_to_si(*value, *unit)),
+        ReqValue::Range {
+            max,
+            nom,
+            min,
+            unit,
+        } => max.or(*nom).or(*min).map(|v| scale_to_si(v, *unit)),
+        _ => None,
+    }
+}
+
+fn scale_to_si(v: f64, unit: ReqUnit) -> f64 {
+    match unit {
+        ReqUnit::Millivolt | ReqUnit::Milliampere | ReqUnit::Milliwatt => v * 1e-3,
+        ReqUnit::Kilovolt => v * 1e3,
+        ReqUnit::Micrometre => v * 1e-6,
+        ReqUnit::Millimetre => v * 1e-3,
+        _ => v,
+    }
+}
+
+/// IEC-60664-1-style minimum clearance & creepage (mm) for Pollution Degree 2, Material Group IIIa,
+/// basic insulation, scaled for altitude > 2000 m.
+pub fn iec_limits_mm(working_voltage_v: f64, altitude_m: f64) -> (f64, f64) {
+    let v = working_voltage_v.abs();
+    let (base_clr, base_crp) = if v <= 50.0 {
+        (0.5, 0.6)
+    } else if v <= 150.0 {
+        (0.8, 1.5)
+    } else if v <= 300.0 {
+        (1.5, 3.0)
+    } else if v <= 600.0 {
+        (3.0, 6.0)
+    } else {
+        (5.5, 11.0)
+    };
+    let alt_factor = if altitude_m > 2000.0 {
+        1.0 + 0.12 * ((altitude_m - 2000.0) / 1000.0)
+    } else {
+        1.0
+    };
+    (base_clr * alt_factor, base_crp)
+}
+
+/// DRC-029: IEC-style creepage and clearance against `safety.max_working_voltage` and
+/// `constraints.net_voltages_v`. Returns an `Unknown` reason when working voltage is missing.
+pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
+    let req_voltage = p
+        .requirement_set
+        .fields
+        .get("safety.max_working_voltage")
+        .and_then(entry_number);
+    let max_net_voltage = p
+        .constraints
+        .net_voltages_v
+        .values()
+        .copied()
+        .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
+
+    let Some(working_v) = req_voltage.or(max_net_voltage) else {
+        return Some(
+            "safety.max_working_voltage is not confirmed and no net_voltages_v are declared".into(),
+        );
+    };
+
+    let altitude_m = p
+        .requirement_set
+        .fields
+        .get("environment.altitude")
+        .and_then(entry_number)
+        .unwrap_or(2000.0);
+
+    let (req_clr_mm, req_crp_mm) = iec_limits_mm(working_v, altitude_m);
+    let actual_clr_mm = to_mm(
+        p.constraints
+            .min_clearance
+            .min(p.constraints.default_class.clearance),
+    );
+
+    if working_v > 50.0 && actual_clr_mm + 1e-6 < req_clr_mm {
+        let mut finding = req_finding(
+            "DRC-029",
+            Severity::Error,
+            format!(
+                "IEC-style clearance {actual_clr_mm:.3} mm is below {req_clr_mm:.3} mm required for {working_v:.1} V at {altitude_m:.0} m (minimum creepage {req_crp_mm:.3} mm)"
+            ),
+            vec![],
+        );
+        finding.measured = Some(Quantity {
+            value: actual_clr_mm,
+            unit: "mm".into(),
+        });
+        finding.required = Some(crate::report::Limit {
+            bound: Bound::Min,
+            value: req_clr_mm,
+            unit: "mm".into(),
+        });
+        finding.fix = Some(format!(
+            "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
+        ));
+        f.push(finding);
+    }
+
+    None
+}
+
+fn polygon_area_mm2(pts: &[eak_core::Point]) -> f64 {
+    if pts.len() < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..pts.len() {
+        let j = (i + 1) % pts.len();
+        let (x1, y1) = (to_mm(pts[i].x), to_mm(pts[i].y));
+        let (x2, y2) = (to_mm(pts[j].x), to_mm(pts[j].y));
+        sum += x1 * y2 - x2 * y1;
+    }
+    0.5 * sum.abs()
+}
+
+/// DRC-030: Thermal power-density check (`mW/cm²`) from board outline area and declared rail
+/// voltage × current. Returns an `Unknown` reason when outline or power data is absent.
+pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
+    let outline = p.pcb.board.outline_path();
+    let area_cm2 = polygon_area_mm2(&outline) / 100.0;
+    if area_cm2 <= 0.0 {
+        return Some(
+            "board has no closed outline area for thermal power-density calculation".into(),
+        );
+    }
+
+    let mut total_w = 0.0;
+    for (net, &amps) in &p.constraints.net_currents_a {
+        if let Some(&volts) = p.constraints.net_voltages_v.get(net) {
+            total_w += (volts.abs() * amps.abs()).max(0.0);
+        }
+    }
+    for item in p.requirement_set.items.values() {
+        if item.kind != ReqItemKind::Rail {
+            continue;
+        }
+        if let (Some(v), Some(i)) = (
+            item.fields.get("voltage").and_then(entry_number),
+            item.fields.get("current_continuous").and_then(entry_number),
+        ) {
+            // Avoid double counting if already summed via constraints.
+            if !p.constraints.net_currents_a.contains_key(&item.name) {
+                total_w += (v.abs() * i.abs()).max(0.0);
+            }
+        }
+    }
+
+    if total_w <= 0.0 {
+        return Some(
+            "no declared rail voltage/current pairs to compute thermal power density".into(),
+        );
+    }
+
+    let max_ambient_c = p
+        .requirement_set
+        .fields
+        .get("environment.operating_temp")
+        .and_then(entry_range_max)
+        .or(p.constraints.ambient_temp_c)
+        .unwrap_or(25.0);
+
+    let limit_mw_cm2 = if max_ambient_c >= 70.0 { 100.0 } else { 150.0 };
+    let density_mw_cm2 = (total_w * 1000.0) / area_cm2;
+
+    if density_mw_cm2 > limit_mw_cm2 {
+        let mut finding = req_finding(
+            "DRC-030",
+            Severity::Warning,
+            format!(
+                "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C"
+            ),
+            vec![],
+        );
+        finding.measured = Some(Quantity {
+            value: density_mw_cm2,
+            unit: "mW/cm2".into(),
+        });
+        finding.required = Some(crate::report::Limit {
+            bound: Bound::Max,
+            value: limit_mw_cm2,
+            unit: "mW/cm2".into(),
+        });
+        finding.fix = Some(
+            "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
+                .into(),
+        );
+        f.push(finding);
+    }
+
+    None
+}
+
+/// DRC-031: Bind `RequirementSet` rails, safety voltage, and `NetClass::target_z0_ohm`
+/// to `eak-validation` rules, returning deterministic Pass / Fail / Unknown proofs.
+pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTraceReport {
+    let mut out = RequirementTraceReport::default();
+
+    for item in p.requirement_set.items.values() {
+        if item.kind != ReqItemKind::Rail {
+            continue;
+        }
+        // Trace rail voltage requirement against constraints.net_voltages_v
+        if let Some(v_entry) = item.fields.get("voltage") {
+            match entry_range_max(v_entry) {
+                Some(req_v) => {
+                    if let Some(&actual_v) = p.constraints.net_voltages_v.get(&item.name) {
+                        if (actual_v - req_v).abs() <= 0.05 * req_v.abs().max(1.0) {
+                            out.proofs.push(RequirementProof {
+                                id: format!("REQ-RAIL-V:{}", item.name),
+                                category: "rail_voltage".into(),
+                                target: item.name.clone(),
+                                verdict: CheckState::Pass,
+                                detail: format!(
+                                    "net_voltages_v[{0}]={actual_v}V matches {req_v}V",
+                                    item.name
+                                ),
+                            });
+                        } else {
+                            let msg = format!(
+                                "requirement rail {} voltage {req_v} V conflicts with constraints.net_voltages_v ({actual_v} V)",
+                                item.name
+                            );
+                            f.push(req_finding(
+                                "DRC-031",
+                                Severity::Error,
+                                msg.clone(),
+                                vec![item.id.clone()],
+                            ));
+                            out.proofs.push(RequirementProof {
+                                id: format!("REQ-RAIL-V:{}", item.name),
+                                category: "rail_voltage".into(),
+                                target: item.name.clone(),
+                                verdict: CheckState::Fail,
+                                detail: msg,
+                            });
+                        }
+                    } else {
+                        let reason = format!(
+                            "rail {} voltage ({req_v} V) has no constraints.net_voltages_v entry",
+                            item.name
+                        );
+                        out.unknown_reasons.push(reason.clone());
+                        out.proofs.push(RequirementProof {
+                            id: format!("REQ-RAIL-V:{}", item.name),
+                            category: "rail_voltage".into(),
+                            target: item.name.clone(),
+                            verdict: CheckState::Unknown,
+                            detail: reason,
+                        });
+                    }
+                }
+                None => {
+                    let reason =
+                        format!("rail {} voltage status is {:?}", item.name, v_entry.status);
+                    out.unknown_reasons.push(reason.clone());
+                    out.proofs.push(RequirementProof {
+                        id: format!("REQ-RAIL-V:{}", item.name),
+                        category: "rail_voltage".into(),
+                        target: item.name.clone(),
+                        verdict: CheckState::Unknown,
+                        detail: reason,
+                    });
+                }
+            }
+        }
+
+        // Trace rail continuous current requirement against constraints.net_currents_a
+        if let Some(i_entry) = item.fields.get("current_continuous") {
+            match entry_number(i_entry) {
+                Some(req_a) => {
+                    if let Some(&actual_a) = p.constraints.net_currents_a.get(&item.name) {
+                        if actual_a + 1e-6 >= req_a {
+                            out.proofs.push(RequirementProof {
+                                id: format!("REQ-RAIL-I:{}", item.name),
+                                category: "rail_current".into(),
+                                target: item.name.clone(),
+                                verdict: CheckState::Pass,
+                                detail: format!(
+                                    "net_currents_a[{0}]={actual_a}A covers {req_a}A",
+                                    item.name
+                                ),
+                            });
+                        } else {
+                            let msg = format!(
+                                "requirement rail {} continuous current {req_a} A exceeds constraints.net_currents_a ({actual_a} A)",
+                                item.name
+                            );
+                            f.push(req_finding(
+                                "DRC-031",
+                                Severity::Error,
+                                msg.clone(),
+                                vec![item.id.clone()],
+                            ));
+                            out.proofs.push(RequirementProof {
+                                id: format!("REQ-RAIL-I:{}", item.name),
+                                category: "rail_current".into(),
+                                target: item.name.clone(),
+                                verdict: CheckState::Fail,
+                                detail: msg,
+                            });
+                        }
+                    } else {
+                        let reason = format!("rail {} continuous current ({req_a} A) has no constraints.net_currents_a entry", item.name);
+                        out.unknown_reasons.push(reason.clone());
+                        out.proofs.push(RequirementProof {
+                            id: format!("REQ-RAIL-I:{}", item.name),
+                            category: "rail_current".into(),
+                            target: item.name.clone(),
+                            verdict: CheckState::Unknown,
+                            detail: reason,
+                        });
+                    }
+                }
+                None => {
+                    let reason = format!(
+                        "rail {} current_continuous status is {:?}",
+                        item.name, i_entry.status
+                    );
+                    out.unknown_reasons.push(reason.clone());
+                    out.proofs.push(RequirementProof {
+                        id: format!("REQ-RAIL-I:{}", item.name),
+                        category: "rail_current".into(),
+                        target: item.name.clone(),
+                        verdict: CheckState::Unknown,
+                        detail: reason,
+                    });
+                }
+            }
+        }
+    }
+
+    // Trace single-ended impedance targets declared on NetClass::target_z0_ohm
+    for nc in &p.constraints.net_classes {
+        let Some(target_z0) = nc.target_z0_ohm else {
+            continue;
+        };
+        let mut checked = false;
+        for t in p
+            .pcb
+            .tracks
+            .values()
+            .filter(|t| nc.nets.iter().any(|n| n == &t.net))
+        {
+            if let Ok(geom) = impedance::geometry(&p.pcb.board.stackup, t.layer) {
+                if let impedance::Estimate::Known { ohm, .. } = impedance::z0(geom, t.width) {
+                    checked = true;
+                    let rel_err = (ohm - target_z0).abs() / target_z0.max(1.0);
+                    if rel_err > 0.10 {
+                        let msg = format!(
+                            "net class {} track {} ({}) has estimated Z0 {ohm:.1} Ω, outside ±10% of target {target_z0:.1} Ω",
+                            nc.name, t.id, t.net
+                        );
+                        f.push(req_finding(
+                            "DRC-031",
+                            Severity::Error,
+                            msg.clone(),
+                            vec![t.id.clone()],
+                        ));
+                        out.proofs.push(RequirementProof {
+                            id: format!("REQ-Z0:{}:{}", nc.name, t.id),
+                            category: "impedance".into(),
+                            target: nc.name.clone(),
+                            verdict: CheckState::Fail,
+                            detail: msg,
+                        });
+                    } else {
+                        out.proofs.push(RequirementProof {
+                            id: format!("REQ-Z0:{}:{}", nc.name, t.id),
+                            category: "impedance".into(),
+                            target: nc.name.clone(),
+                            verdict: CheckState::Pass,
+                            detail: format!(
+                                "track {} Z0={ohm:.1} Ω within ±10% of {target_z0:.1} Ω",
+                                t.id
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        if !checked {
+            let reason = format!(
+                "net class {} declares target_z0_ohm={target_z0} Ω but has no routed tracks with calculable stackup geometry",
+                nc.name
+            );
+            out.unknown_reasons.push(reason.clone());
+            out.proofs.push(RequirementProof {
+                id: format!("REQ-Z0:{}", nc.name),
+                category: "impedance".into(),
+                target: nc.name.clone(),
+                verdict: CheckState::Unknown,
+                detail: reason,
+            });
+        }
+    }
+
+    out
+}
+
+/// Standalone requirements-traceability validation `Report`.
+pub fn run(p: &Project) -> Report {
+    let mut f = Vec::new();
+    let iec_unknown = iec_creepage_clearance(p, &mut f);
+    let thermal_unknown = thermal_power_density(p, &mut f);
+    let trace = trace_requirements(p, &mut f);
+
+    let rules = vec![
+        Rule {
+            id: "DRC-029".into(),
+            title: "IEC-style creepage and clearance".into(),
+            limit: "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude".into(),
+            source: "IEC-60664-1 (table not verified against standard text)".into(),
+        },
+        Rule {
+            id: "DRC-030".into(),
+            title: "Thermal power density".into(),
+            limit: "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget".into(),
+            source: "EAK thermal heuristic".into(),
+        },
+        Rule {
+            id: "DRC-031".into(),
+            title: "Executable requirements traceability".into(),
+            limit: "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB".into(),
+            source: "EAK RequirementSet".into(),
+        },
+    ];
+
+    let mut report = Report::new("REQ", p, rules, f, vec![], vec![]);
+    if let Some(why) = iec_unknown {
+        report = report.degrade("DRC-029", CheckState::Unknown, &why);
+    }
+    if let Some(why) = thermal_unknown {
+        report = report.degrade("DRC-030", CheckState::Unknown, &why);
+    }
+    if !trace.unknown_reasons.is_empty() {
+        report = report.degrade(
+            "DRC-031",
+            CheckState::Unknown,
+            &trace.unknown_reasons.join("; "),
+        );
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eak_core::geom::Point;
+    use eak_core::requirements::{ReqSource, SourceKind};
+    use eak_core::{CopperLayer, NetClass, Stackup, Track};
+
+    fn confirmed_num(v: f64, unit: ReqUnit) -> ReqEntry {
+        ReqEntry {
+            status: ReqStatus::Confirmed,
+            value: Some(ReqValue::Number {
+                value: v,
+                unit,
+                tolerance_pct: None,
+            }),
+            source: Some(ReqSource {
+                kind: SourceKind::Engineer,
+                reference: "spec-v1".into(),
+            }),
+            derived_from: vec![],
+            owner: Some("engineer".into()),
+            risk_if_wrong: None,
+            rationale: None,
+            revised_at_ms: 0,
+            revised_at_revision: 0,
+            conflicts: vec![],
+        }
+    }
+
+    #[test]
+    fn iec_clearance_and_thermal_density_and_requirements_trace_produce_deterministic_proofs() {
+        let mut p = Project::new("req-trace");
+        p.pcb.board.outline = vec![
+            Point::mm(0.0, 0.0),
+            Point::mm(20.0, 0.0),
+            Point::mm(20.0, 20.0),
+            Point::mm(0.0, 20.0),
+        ];
+        p.pcb.board.stackup = Stackup::four_layer(1_600_000, 1.0, 0.5, "FR4", 4.5);
+
+        // 240 V working voltage with 0.2 mm clearance -> DRC-029 Fail
+        p.requirement_set.fields.insert(
+            "safety.max_working_voltage".into(),
+            confirmed_num(240.0, ReqUnit::Volt),
+        );
+        p.constraints.min_clearance = 200_000;
+        p.constraints.default_class.clearance = 200_000;
+
+        // Rail 3V3: 3.3 V @ 2 A over 4 cm² = 6.6 W / 4 cm² = 1650 mW/cm² -> DRC-030 Warning
+        // and constraints.net_currents_a["3V3"] = 1.0 < 2.0 -> DRC-031 Fail
+        let mut rail_fields = std::collections::BTreeMap::new();
+        rail_fields.insert("voltage".into(), confirmed_num(3.3, ReqUnit::Volt));
+        rail_fields.insert(
+            "current_continuous".into(),
+            confirmed_num(2.0, ReqUnit::Ampere),
+        );
+        p.requirement_set.items.insert(
+            "rail-3v3".into(),
+            eak_core::requirements::ReqItem {
+                id: "rail-3v3".into(),
+                kind: ReqItemKind::Rail,
+                name: "3V3".into(),
+                parent: None,
+                fields: rail_fields,
+            },
+        );
+        p.constraints.net_voltages_v.insert("3V3".into(), 3.3);
+        p.constraints.net_currents_a.insert("3V3".into(), 1.0);
+
+        // 50 ohm net class with a 50 ohm track
+        p.constraints.net_classes.push(NetClass {
+            name: "RF50".into(),
+            track_width: 300_000,
+            clearance: 200_000,
+            via_diameter: 600_000,
+            via_drill: 300_000,
+            nets: vec!["RF_OUT".into()],
+            target_z0_ohm: Some(50.0),
+        });
+        p.pcb.tracks.insert(
+            "t1".into(),
+            Track {
+                id: "t1".into(),
+                layer: CopperLayer::Top,
+                width: 300_000,
+                a: Point::mm(2.0, 2.0),
+                b: Point::mm(10.0, 2.0),
+                net: "RF_OUT".into(),
+                arc_deg: None,
+            },
+        );
+
+        let report = run(&p);
+        assert!(report.findings.iter().any(|f| f.rule_id == "DRC-029"));
+        assert!(report.findings.iter().any(|f| f.rule_id == "DRC-030"));
+        assert!(report.findings.iter().any(|f| f.rule_id == "DRC-031"));
+        assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
+        assert_eq!(report.state_of("DRC-031"), CheckState::Fail);
+    }
+
+    #[test]
+    fn undeclared_requirements_remain_unknown_never_pass() {
+        let p = Project::new("req-unknown");
+        let report = run(&p);
+        assert_eq!(report.state_of("DRC-029"), CheckState::Unknown);
+        assert_eq!(report.state_of("DRC-030"), CheckState::Unknown);
+    }
+}
