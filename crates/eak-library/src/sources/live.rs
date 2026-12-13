@@ -60,7 +60,8 @@ impl LiveDistributorAdapter {
     fn enrich(&self, mut record: PartRecord) -> PartRecord {
         if let Some(ds) = &self.datasheet {
             if record.datasheets.is_empty() {
-                if let Some(found) = ds.lookup_datasheet(&record.key.manufacturer, &record.key.mpn)
+                if let Some(found) =
+                    ds.lookup_datasheet(record.key.manufacturer(), record.key.mpn())
                 {
                     record.datasheets.push(found);
                 }
@@ -125,7 +126,7 @@ impl PartSource for LiveDistributorAdapter {
     }
 
     fn fetch(&self, key: &PartKey) -> Result<Option<PartRecord>, SourceError> {
-        let q = PartQuery::new(&key.mpn).with_manufacturer(&key.manufacturer);
+        let q = PartQuery::new(key.mpn()).with_manufacturer(key.manufacturer());
         let ans = self.search(&q)?;
         Ok(ans.records.into_iter().find(|r| &r.key == key))
     }
@@ -214,7 +215,7 @@ mod tests {
         let res = resolve(&[&adapter], &PartQuery::new("STM32F411RET6"));
         assert_eq!(res.parts.len(), 1);
         let part = &res.parts[0];
-        assert_eq!(part.key.mpn, "STM32F411RET6");
+        assert!(part.key.mpn().eq_ignore_ascii_case("STM32F411RET6"));
         assert_eq!(part.records[0].offers.len(), 1);
         assert_eq!(part.records[0].offers[0].stock, Some(250));
         assert_eq!(part.records[0].datasheets.len(), 1);

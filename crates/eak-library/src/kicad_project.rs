@@ -633,7 +633,7 @@ pub fn export_kicad_sch(project: &Project) -> Export {
         .unwrap();
     }
     for l in project.schematic.labels.values() {
-        let head = if l.scope == NetScope::Global || l.kind == LabelKind::PowerPort {
+        let head = if l.scope == NetScope::Global || l.kind == LabelKind::Power {
             "global_label"
         } else {
             "label"
@@ -833,7 +833,7 @@ mod tests {
                 sheet_id: "sheet1".into(),
                 name: "VCC".into(),
                 position: Point::mm(20.0, 10.0),
-                kind: LabelKind::PowerPort,
+                kind: LabelKind::Power,
                 scope: NetScope::Global,
                 power_style: None,
             },

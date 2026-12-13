@@ -297,7 +297,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(ToolSpec {
         name: "import_ses".into(),
         category: Category::Design,
-        description: "Parse a Specctra .ses session file and apply its routed tracks and vias through Engine::execute at expected_revision.",
+        description: "Parse a Specctra .ses session file and apply its routed tracks and vias through Engine::execute at expected_revision.".into(),
         input_schema: props(
             json!({
                 "expected_revision": {"type": "integer", "minimum": 0},
@@ -306,7 +306,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             }),
             &["expected_revision"],
         ),
-        class: Some(OperationClass::LocalWithProjectEffect),
+        class: Some(OperationClass::EngineeringImpacting),
         rerun_checks: vec!["drc".into()],
     });
     // Advisory knowledge retrieval (ADR-0024, `knowledge` module).
