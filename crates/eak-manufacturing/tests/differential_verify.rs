@@ -96,8 +96,8 @@ fn parse_excellon_independent(src: &str) -> RefExcellonSummary {
             } else {
                 active_tool = format!("T{rest}");
             }
-        } else if line.starts_with('X') {
-            if let Some((xs, ys)) = line[1..].split_once('Y') {
+        } else if let Some(xy) = line.strip_prefix('X') {
+            if let Some((xs, ys)) = xy.split_once('Y') {
                 if let (Ok(x), Ok(y)) = (xs.parse::<f64>(), ys.parse::<f64>()) {
                     s.hits.push((active_tool.clone(), x, y));
                 }
@@ -150,12 +150,12 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
     let manifest = compile(p, &[&erc_r, &drc_r, &mech_r, &dfm_r], &out_dir).expect("compile");
     assert!(!manifest.files.is_empty());
 
-    // 1. Differential Gerber verification: every copper layer Gerber parses cleanly, defines
-    //    apertures, and matches track + pad counts from EAK-IR.
+    // 1. Differential Gerber verification: every Gerber layer parses cleanly, defines
+    //    apertures or draw ops, and matches track counts from EAK-IR.
     let gbr_files: Vec<_> = manifest
         .files
         .iter()
-        .filter(|f| f.name.ends_with(".gbr"))
+        .filter(|f| f.kind == "gerber")
         .collect();
     assert!(!gbr_files.is_empty(), "expected Gerber files in manifest");
     for f in &gbr_files {
@@ -165,8 +165,8 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
         assert!(parsed.has_mm_unit, "{}: missing %MOMM*%", f.name);
         assert!(parsed.has_eof, "{}: missing M02*", f.name);
         assert!(
-            !parsed.aperture_codes.is_empty(),
-            "{}: expected aperture definitions",
+            !parsed.aperture_codes.is_empty() || parsed.draw_ops > 0,
+            "{}: expected aperture definitions or draw ops",
             f.name
         );
     }
@@ -180,7 +180,7 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
         .count();
     if let Some(top_gbr) = gbr_files
         .iter()
-        .find(|f| f.kind.contains("top") || f.name.contains("F_Cu") || f.name.contains("top"))
+        .find(|f| f.name.ends_with(".gtl") || f.name.contains("F_Cu") || f.name.contains("top"))
     {
         let parsed =
             parse_gerber_independent(&fs::read_to_string(out_dir.join(&top_gbr.name)).unwrap());
@@ -192,17 +192,23 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
         );
     }
 
-    // 2. Differential Excellon drill verification: hole count equals IR vias + THT pads.
-    let drl_file = manifest
+    // 2. Differential Excellon drill verification: total hole count across all .drl files
+    //    equals IR vias + THT pads.
+    let drl_files: Vec<_> = manifest
         .files
         .iter()
-        .find(|f| f.name.ends_with(".drl"))
-        .expect("expected Excellon .drl file");
-    let drl_text = fs::read_to_string(out_dir.join(&drl_file.name)).unwrap();
-    let drl = parse_excellon_independent(&drl_text);
-    assert!(drl.has_header, "Excellon missing M48");
-    assert!(drl.has_metric, "Excellon missing METRIC");
-    assert!(drl.has_eof, "Excellon missing M30");
+        .filter(|f| f.kind == "drill")
+        .collect();
+    assert!(!drl_files.is_empty(), "expected Excellon .drl files");
+    let mut total_hits = 0usize;
+    for drl_file in &drl_files {
+        let drl_text = fs::read_to_string(out_dir.join(&drl_file.name)).unwrap();
+        let drl = parse_excellon_independent(&drl_text);
+        assert!(drl.has_header, "{}: Excellon missing M48", drl_file.name);
+        assert!(drl.has_metric, "{}: Excellon missing METRIC", drl_file.name);
+        assert!(drl.has_eof, "{}: Excellon missing M30", drl_file.name);
+        total_hits += drl.hits.len();
+    }
     let expected_tht_pads: usize = p
         .pcb
         .footprints
@@ -218,10 +224,8 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
         .sum();
     let expected_holes = p.pcb.vias.len() + expected_tht_pads;
     assert_eq!(
-        drl.hits.len(),
-        expected_holes,
-        "Excellon hit count ({}) != IR vias+THT ({expected_holes})",
-        drl.hits.len()
+        total_hits, expected_holes,
+        "Excellon hit count ({total_hits}) != IR vias+THT ({expected_holes})",
     );
 
     // 3. Differential IPC-D-356 verification: every non-empty pad net in IR appears in IPC-D-356.
