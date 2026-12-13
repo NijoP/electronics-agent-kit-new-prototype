@@ -317,7 +317,7 @@ mod tests {
                 max_track_width: None,
             },
         );
-        let def = eak_core::builtin::get("resistor").unwrap();
+        let def = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
         p.library.insert(def.id.clone(), def);
         let fp_id = "fp_r1".to_string();
         p.pcb.footprints.insert(
@@ -325,7 +325,7 @@ mod tests {
             FootprintInstance {
                 id: fp_id.clone(),
                 symbol_id: "sym_1".into(),
-                component_id: "resistor".into(),
+                component_id: "CONN_1x02_P2.54".into(),
                 refdes: "R1".into(),
                 position: mm(0.0, 0.0),
                 rotation: Rotation::R0,
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn legend_envelope_tracks_rotation_and_bottom_side() {
         let mut p = Project::new("legend-rot");
-        let def = eak_core::builtin::get("resistor").unwrap();
+        let def = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
         p.library.insert(def.id.clone(), def);
         let mm = Point::mm;
         p.pcb.board.outline = vec![mm(0.0, 0.0), mm(30.0, 0.0), mm(30.0, 30.0), mm(0.0, 30.0)];
@@ -366,7 +366,7 @@ mod tests {
             FootprintInstance {
                 id: "fp_1".into(),
                 symbol_id: "sym_1".into(),
-                component_id: "resistor".into(),
+                component_id: "CONN_1x02_P2.54".into(),
                 refdes: "R100".into(),
                 position: mm(15.0, 15.0),
                 rotation: Rotation::R180,
