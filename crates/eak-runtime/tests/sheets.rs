@@ -456,9 +456,9 @@ fn tidy_sheet_reorthogonalizes_l_wires_when_symbols_move() {
         &mut e,
         C::ConnectPins {
             a_symbol: r1,
-            a_pin: "1".into(),
+            a_pin: "2".into(),
             b_symbol: r2,
-            b_pin: "2".into(),
+            b_pin: "1".into(),
         },
     );
     let before_nets = groups(e.project());
