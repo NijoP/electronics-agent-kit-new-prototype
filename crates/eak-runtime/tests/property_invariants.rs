@@ -113,8 +113,11 @@ fn run_fuzz_seed(seed: u64, steps: usize) {
                 // AddWire (valid or zero-length)
                 let ax = rng.mm_coord();
                 let ay = rng.mm_coord();
-                let bx = if rng.range(5) == 0 { ax } else { ax + 5.0 };
-                let by = if rng.range(5) == 0 { ay } else { ay };
+                let (bx, by) = if rng.range(5) == 0 {
+                    (ax, ay)
+                } else {
+                    (ax + 5.0, ay + 2.5)
+                };
                 engine.execute(CommandRequest {
                     expected_revision: rev_before,
                     actor: actor.clone(),
