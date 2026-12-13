@@ -1898,7 +1898,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         s_mut.position = new_pos;
                     }
                     let new_pins = connection_points_of(p, &p.schematic.symbols[&old.id]);
-                    for (op, np) in old_pins.into_iter().zip(new_pins.into_iter()) {
+                    for (op, np) in old_pins.into_iter().zip(new_pins) {
                         if op != np {
                             pin_moves.push((op, np));
                         }
