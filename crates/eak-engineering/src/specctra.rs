@@ -119,7 +119,7 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     };
     writeln!(out, "(pcb {}", quote_id(board_name)).unwrap();
     writeln!(out, "  (parser").unwrap();
-    writeln!(out, "    (string_quote \")").unwrap();
+    writeln!(out, "    (string_quote \"\\\"\")").unwrap();
     writeln!(out, "    (space_in_quoted_tokens on)").unwrap();
     writeln!(out, "    (host_cad \"EAK\")").unwrap();
     writeln!(out, "    (host_version \"0.2\")").unwrap();
