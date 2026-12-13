@@ -1328,31 +1328,33 @@ fn autonomous_mode_applies_non_destructive_commands_to_live_engine() {
 
 #[test]
 fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_failure() {
+    use eak_desktop::ai::AiState;
     use eak_desktop::conversations::{send_message_with_provider, ChatEventKind, ChatState};
-    use eak_intelligence::message::{ChatMessage, ChatResponse, ToolCall};
+    use eak_intelligence::mock::{ScriptedProvider, Step};
     use eak_intelligence::provider::ProviderError;
-    use eak_intelligence::scripted::{ScriptedProvider, Step};
-    use eak_intelligence::AgentMode;
+    use eak_intelligence::{AgentMode, ChatMessage, ChatResponse, ToolCall};
+    use serde_json::json;
 
-    let d = dir("chat-partial-progress");
-    let s = Session::new();
-    let ai = AiState::new();
-    let chat = ChatState::new();
-    create_project(&s, d.to_string_lossy().into_owned(), "STM32".into()).unwrap();
+    let d = tmpdir("chat-partial-progress");
+    let s = session();
+    create_project(&s, &path(&d), "STM32").unwrap();
+    let ai = AiState::default();
+    let chat = ChatState::in_memory();
 
     let conv = chat
         .store
         .create(
             None,
-            None,
-            None,
+            Some(current_project(&s).unwrap().project.id),
+            Some("Partial".into()),
+            Some(path(&d)),
             Some("mock".into()),
             Some("mock-model".into()),
         )
         .unwrap();
 
     let provider = ScriptedProvider::new(vec![
-        Step::Respond(ChatResponse::with_tools(
+        Step::Respond(ChatResponse::tool_calls(
             "",
             vec![ToolCall {
                 id: "tc_1".into(),
@@ -1393,7 +1395,7 @@ fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_
     assert_eq!(live_revs, vec![(0, 1)]);
     assert_eq!(
         res.run.status,
-        eak_harness::conversations::TaskRunStatus::Failed
+        eak_harness::conversation::TaskRunStatus::Failed
     );
     // Partial progress is preserved in transcript so switching providers retains context.
     assert!(
@@ -1408,6 +1410,11 @@ fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_
                 "missing revision delta in {text}"
             );
         }
+        other => panic!("expected assistant summary, got {other:?}"),
+    }
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
         other => panic!("expected Assistant summary, got {other:?}"),
     }
 
