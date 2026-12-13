@@ -943,7 +943,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
               type="button"
               disabled={edit.busy}
               title="Arrange symbols on a non-overlapping 2.54 mm grid while keeping attached wires and labels connected"
-              onClick={() => submit({ type: "TidySheet", sheet_id: sheet.id })}
+              onClick={() => submit([{ type: "TidySheet", sheet_id: sheet.id }], "Tidy schematic sheet")}
             >
               Tidy
             </button>
