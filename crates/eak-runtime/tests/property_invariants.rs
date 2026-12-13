@@ -200,7 +200,7 @@ fn run_fuzz_seed(seed: u64, steps: usize) {
             );
         }
 
-        if step % 25 == 0 || step + 1 == steps {
+        if step.is_multiple_of(25) || step + 1 == steps {
             let serialized = to_json(engine.project());
             let round_tripped = from_json(&serialized).expect("checkpoint project must reload");
             assert_eq!(
