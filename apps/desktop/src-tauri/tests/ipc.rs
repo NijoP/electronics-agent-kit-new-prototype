@@ -1325,3 +1325,92 @@ fn autonomous_mode_applies_non_destructive_commands_to_live_engine() {
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_failure() {
+    use eak_desktop::conversations::{send_message_with_provider, ChatEventKind, ChatState};
+    use eak_intelligence::message::{ChatMessage, ChatResponse, ToolCall};
+    use eak_intelligence::provider::ProviderError;
+    use eak_intelligence::scripted::{ScriptedProvider, Step};
+    use eak_intelligence::AgentMode;
+
+    let d = dir("chat-partial-progress");
+    let s = Session::new();
+    let ai = AiState::new();
+    let chat = ChatState::new();
+    create_project(&s, d.to_string_lossy().into_owned(), "STM32".into()).unwrap();
+
+    let conv = chat
+        .store
+        .create(
+            None,
+            None,
+            None,
+            Some("mock".into()),
+            Some("mock-model".into()),
+        )
+        .unwrap();
+
+    let provider = ScriptedProvider::new(vec![
+        Step::Respond(ChatResponse::with_tools(
+            "",
+            vec![ToolCall {
+                id: "tc_1".into(),
+                name: "AddSheet".into(),
+                arguments: json!({"name": "Power"}),
+            }],
+        )),
+        Step::Fail(ProviderError::Server {
+            status: 503,
+            message: "high demand".into(),
+        }),
+    ]);
+
+    let mut live_revs = Vec::new();
+    let res = send_message_with_provider(
+        &s,
+        &ai,
+        &chat,
+        &conv.summary.id,
+        "Design STM32 Nucleo power sheet",
+        Box::new(provider),
+        Some("mock".into()),
+        Some("mock-model".into()),
+        AgentMode::Autonomous,
+        |ev| {
+            if let ChatEventKind::RevisionApplied {
+                revision_before,
+                revision_after,
+            } = ev.event
+            {
+                live_revs.push((revision_before, revision_after));
+            }
+        },
+    )
+    .unwrap();
+
+    // Live RevisionApplied event emitted mid-run before the second provider call failed.
+    assert_eq!(live_revs, vec![(0, 1)]);
+    assert_eq!(
+        res.run.status,
+        eak_harness::conversations::TaskRunStatus::Failed
+    );
+    // Partial progress is preserved in transcript so switching providers retains context.
+    assert!(
+        res.conversation.transcript.len() >= 2,
+        "expected user prompt + interrupted tool summary in transcript"
+    );
+    match &res.conversation.transcript[1] {
+        ChatMessage::Assistant { text, .. } => {
+            assert!(text.contains("AddSheet"), "missing tool name in {text}");
+            assert!(
+                text.contains("r0 -> r1"),
+                "missing revision delta in {text}"
+            );
+        }
+        other => panic!("expected Assistant summary, got {other:?}"),
+    }
+
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
