@@ -381,7 +381,7 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
     let mut e = Engine::in_memory(Project::new("tidy"));
     let s1 = e.project().sheets_in_order()[0].id.clone();
     let r1 = place(&mut e, &s1, 10.0);
-    let r2 = place(&mut e, &s1, 10.0);
+    let r2 = place(&mut e, &s1, 12.0);
     ok(
         &mut e,
         C::ConnectPins {
