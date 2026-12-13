@@ -1908,11 +1908,6 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 row_height = row_height.max(h);
             }
 
-            if !moved_any {
-                return Err(CommandError::NothingTo(
-                    "tidy: symbols are already cleanly arranged".into(),
-                ));
-            }
             for w in p.schematic.wires.values_mut() {
                 if w.sheet_id != sheet {
                     continue;
@@ -1931,6 +1926,74 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == l.position) {
                     l.position = *np;
                 }
+            }
+
+            // Re-orthogonalize any wire that became diagonal (or was already diagonal)
+            // into an L-shaped pair, and drop zero-length/duplicate wires & labels.
+            let pts = connection_points(p, &sheet);
+            let mut zero_wire_ids = Vec::new();
+            let mut diag_wires: Vec<(Id, Point, Point)> = Vec::new();
+            for (wid, w) in &p.schematic.wires {
+                if w.sheet_id != sheet {
+                    continue;
+                }
+                if w.a == w.b {
+                    zero_wire_ids.push(wid.clone());
+                } else if w.a.x != w.b.x && w.a.y != w.b.y {
+                    diag_wires.push((wid.clone(), w.a, w.b));
+                }
+            }
+            let fixed_wires = !zero_wire_ids.is_empty() || !diag_wires.is_empty();
+            for wid in zero_wire_ids {
+                p.schematic.wires.remove(&wid);
+            }
+            for (wid, a, b) in diag_wires {
+                let c1 = Point::new(b.x, a.y);
+                let c2 = Point::new(a.x, b.y);
+                let corner = [c1, c2]
+                    .into_iter()
+                    .find(|c| {
+                        passes_through(a, *c, &pts, &[a, b]).is_empty()
+                            && passes_through(*c, b, &pts, &[a, b]).is_empty()
+                    })
+                    .unwrap_or(c1);
+                if let Some(w) = p.schematic.wires.get_mut(&wid) {
+                    w.b = corner;
+                }
+                let seg2_id = new_id("wir");
+                p.schematic.wires.insert(
+                    seg2_id.clone(),
+                    Wire {
+                        id: seg2_id.clone(),
+                        sheet_id: sheet.clone(),
+                        a: corner,
+                        b,
+                    },
+                );
+                created.push(seg2_id);
+            }
+
+            // Deduplicate identical net labels on the exact same (position, name).
+            let mut seen_labels: std::collections::BTreeSet<(i64, i64, String)> =
+                std::collections::BTreeSet::new();
+            let mut dup_label_ids = Vec::new();
+            for (lid, l) in &p.schematic.labels {
+                if l.sheet_id != sheet {
+                    continue;
+                }
+                if !seen_labels.insert((l.position.x, l.position.y, l.name.clone())) {
+                    dup_label_ids.push(lid.clone());
+                }
+            }
+            let removed_dups = !dup_label_ids.is_empty();
+            for lid in dup_label_ids {
+                p.schematic.labels.remove(&lid);
+            }
+
+            if !moved_any && !fixed_wires && !removed_dups {
+                return Err(CommandError::NothingTo(
+                    "tidy: symbols and wires are already cleanly arranged".into(),
+                ));
             }
         }
         PlaceSymbol {
