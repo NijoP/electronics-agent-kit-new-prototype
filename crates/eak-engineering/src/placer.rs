@@ -7,8 +7,8 @@
 
 use crate::placement_intel::{self as intel, Role};
 use crate::silk;
-use eak_core::geom::{mm, point_in_polygon, point_segment_distance};
-use eak_core::{Id, Nm, Point, Project, Rect, Rotation};
+use eak_core::geom::{mm, point_in_polygon, point_segment_distance, segments_intersect};
+use eak_core::{Id, Nm, Point, Project, Rect, RegionObject, Rotation, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,19 +28,69 @@ fn courtyard(p: &Project, id: &str, at: Point, rot: Rotation) -> Option<Rect> {
     Some(Rect::centered(at, w, h))
 }
 
-/// Where the generated silkscreen legend of a footprint at `at` can reach: the reference text sits
-/// above the courtyard (and may be wider than it) and the pin-1 dot left of it (`silk::raw_legend`).
-/// Placement keeps this envelope inside the board edge clearance too, so DRC-020 stays clean.
-fn legend_envelope(p: &Project, id: &str, at: Point, r: &Rect) -> Rect {
-    let refdes = p.pcb.footprints.get(id).map_or("", |f| f.refdes.as_str());
+/// Where the generated silkscreen legend of a footprint at `at` can reach, accounting for
+/// footprint rotation and bottom-side mirroring (`silk::raw_legend`).
+fn legend_envelope(p: &Project, id: &str, at: Point, rot: Rotation, r: &Rect) -> Rect {
+    let fp = p.pcb.footprints.get(id);
+    let refdes = fp.map_or("", |f| f.refdes.as_str());
+    let bottom = fp.is_some_and(|f| f.side == Side::Bottom);
     let half_text = silk::text_width(refdes, silk::TEXT_HEIGHT) / 2 + silk::LINE_WIDTH;
+    let text_ext = silk::TEXT_GAP + silk::TEXT_HEIGHT + silk::LINE_WIDTH;
+    let dot_ext = silk::PIN1_DOT * 2;
+    let (dx_min, dx_max, dy_min, dy_max) = match rot {
+        Rotation::R0 => {
+            if bottom {
+                (dot_ext.max(half_text), dot_ext.max(half_text), 0, text_ext)
+            } else {
+                (dot_ext.max(half_text), half_text, 0, text_ext)
+            }
+        }
+        Rotation::R180 => (half_text.max(dot_ext), dot_ext.max(half_text), text_ext, 0),
+        Rotation::R90 => (text_ext, 0, dot_ext.max(half_text), dot_ext.max(half_text)),
+        Rotation::R270 => (0, text_ext, dot_ext.max(half_text), dot_ext.max(half_text)),
+    };
+    let _ = bottom;
     Rect {
-        min: Point::new(r.min.x.min(at.x - half_text) - silk::PIN1_DOT * 2, r.min.y),
+        min: Point::new(
+            r.min.x.min(at.x - dx_min) - dx_min.min(dot_ext),
+            r.min.y.min(at.y - dy_min) - dy_min,
+        ),
         max: Point::new(
-            r.max.x.max(at.x + half_text),
-            r.max.y + silk::TEXT_GAP + silk::TEXT_HEIGHT + silk::LINE_WIDTH,
+            r.max.x.max(at.x + dx_max) + dx_max.min(dot_ext),
+            r.max.y.max(at.y + dy_max) + dy_max,
         ),
     }
+}
+
+fn rect_clear_of_polygon(r: &Rect, poly: &[Point], clearance: Nm) -> bool {
+    if poly.len() < 3 {
+        return true;
+    }
+    let inf = r.inflate(clearance);
+    let corners = [
+        inf.min,
+        Point::new(inf.max.x, inf.min.y),
+        inf.max,
+        Point::new(inf.min.x, inf.max.y),
+    ];
+    if corners.iter().any(|c| point_in_polygon(*c, poly)) {
+        return false;
+    }
+    if poly.iter().any(|pt| inf.contains(*pt)) {
+        return false;
+    }
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) % 4];
+        for j in 0..poly.len() {
+            let c = poly[j];
+            let d = poly[(j + 1) % poly.len()];
+            if segments_intersect(a, b, c, d) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn rect_inside(r: &Rect, outline: &[Point], edge: Nm) -> bool {
@@ -61,8 +111,8 @@ fn rect_inside(r: &Rect, outline: &[Point], edge: Nm) -> bool {
 
 pub fn place(p: &Project, grid: Nm, spacing: Nm) -> Placement {
     let mut out = Placement::default();
-    let outline = &p.pcb.board.outline;
-    let Some(bb) = Rect::from_points(outline) else {
+    let outline = p.pcb.board.outline_path();
+    let Some(bb) = Rect::from_points(&outline) else {
         for id in p.pcb.footprints.keys() {
             out.unplaced
                 .push((id.clone(), "board outline missing".into()));
@@ -115,16 +165,32 @@ pub fn place(p: &Project, grid: Nm, spacing: Nm) -> Placement {
             let mut x = bb.min.x + grid;
             while x < bb.max.x {
                 let at = Point::new(x, y);
-                for rot in [Rotation::R0, Rotation::R90] {
+                for rot in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
                     let Some(r) = courtyard(p, id, at, rot) else {
                         continue;
                     };
-                    if !rect_inside(&r, outline, p.constraints.board_edge_clearance)
+                    if !rect_inside(&r, &outline, p.constraints.board_edge_clearance)
                         || !rect_inside(
-                            &legend_envelope(p, id, at, &r),
-                            outline,
+                            &legend_envelope(p, id, at, rot, &r),
+                            &outline,
                             p.constraints.board_edge_clearance,
                         )
+                    {
+                        continue;
+                    }
+                    let side = p.pcb.footprints.get(id).map_or(Side::Top, |f| f.side);
+                    if p.pcb.cutouts.values().any(|c| {
+                        !rect_clear_of_polygon(&r, &c.outline, p.constraints.board_edge_clearance)
+                    }) {
+                        continue;
+                    }
+                    if p.pcb
+                        .regions
+                        .values()
+                        .filter(|reg| {
+                            reg.forbids(RegionObject::Components) && reg.applies_to(side.copper())
+                        })
+                        .any(|reg| !rect_clear_of_polygon(&r, &reg.outline, 0))
                     {
                         continue;
                     }
@@ -158,7 +224,7 @@ pub fn place(p: &Project, grid: Nm, spacing: Nm) -> Placement {
                                 .map(|c| at.dist(*c))
                                 .fold(f64::INFINITY, f64::min);
                         }
-                        Role::Connector => cost = 20.0 * intel::edge_distance(at, outline),
+                        Role::Connector => cost = 20.0 * intel::edge_distance(at, &outline),
                         _ => {}
                     }
                     // Electrical snap: stay next to the pad this part serves (decoupling,
@@ -211,4 +277,108 @@ pub fn place(p: &Project, grid: Nm, spacing: Nm) -> Placement {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eak_core::{Cutout, FootprintInstance, OutlineArc, Region};
+
+    #[test]
+    fn placer_uses_outline_path_and_avoids_cutouts_and_keepouts() {
+        let mut p = Project::new("placer-obstacles");
+        let mm = Point::mm;
+        p.pcb.board.outline = vec![mm(0.0, 0.0), mm(40.0, 0.0), mm(40.0, 30.0), mm(0.0, 30.0)];
+        p.pcb.board.outline_arcs = vec![OutlineArc {
+            edge: 1,
+            sweep_deg: 20.0,
+        }];
+        p.pcb.cutouts.insert(
+            "cut_1".into(),
+            Cutout {
+                id: "cut_1".into(),
+                outline: vec![
+                    mm(10.0, 10.0),
+                    mm(30.0, 10.0),
+                    mm(30.0, 20.0),
+                    mm(10.0, 20.0),
+                ],
+            },
+        );
+        p.pcb.regions.insert(
+            "reg_1".into(),
+            Region {
+                id: "reg_1".into(),
+                name: "no-parts".into(),
+                outline: vec![mm(2.0, 2.0), mm(9.0, 2.0), mm(9.0, 28.0), mm(2.0, 28.0)],
+                layers: vec![],
+                forbid: [RegionObject::Components].into(),
+                min_track_width: None,
+                max_track_width: None,
+            },
+        );
+        let def = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+        p.library.insert(def.id.clone(), def);
+        let fp_id = "fp_r1".to_string();
+        p.pcb.footprints.insert(
+            fp_id.clone(),
+            FootprintInstance {
+                id: fp_id.clone(),
+                symbol_id: "sym_1".into(),
+                component_id: "CONN_1x02_P2.54".into(),
+                refdes: "R1".into(),
+                position: mm(0.0, 0.0),
+                rotation: Rotation::R0,
+                side: Side::Top,
+                locked: false,
+                pad_nets: Default::default(),
+            },
+        );
+        let res = place(&p, eak_core::geom::mm(2.0), eak_core::geom::mm(0.5));
+        assert_eq!(
+            res.moves.len(),
+            1,
+            "part should fit outside cutout & keepout"
+        );
+        let (_, at, _) = &res.moves[0];
+        let r = courtyard(&p, &fp_id, *at, res.moves[0].2).unwrap();
+        assert!(rect_clear_of_polygon(
+            &r,
+            &p.pcb.cutouts["cut_1"].outline,
+            p.constraints.board_edge_clearance
+        ));
+        assert!(rect_clear_of_polygon(
+            &r,
+            &p.pcb.regions["reg_1"].outline,
+            0
+        ));
+    }
+
+    #[test]
+    fn legend_envelope_tracks_rotation_and_bottom_side() {
+        let mut p = Project::new("legend-rot");
+        let def = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+        p.library.insert(def.id.clone(), def);
+        let mm = Point::mm;
+        p.pcb.board.outline = vec![mm(0.0, 0.0), mm(30.0, 0.0), mm(30.0, 30.0), mm(0.0, 30.0)];
+        p.pcb.footprints.insert(
+            "fp_1".into(),
+            FootprintInstance {
+                id: "fp_1".into(),
+                symbol_id: "sym_1".into(),
+                component_id: "CONN_1x02_P2.54".into(),
+                refdes: "R100".into(),
+                position: mm(15.0, 15.0),
+                rotation: Rotation::R180,
+                side: Side::Bottom,
+                locked: false,
+                pad_nets: Default::default(),
+            },
+        );
+        let r = courtyard(&p, "fp_1", mm(15.0, 15.0), Rotation::R180).unwrap();
+        let env180 = legend_envelope(&p, "fp_1", mm(15.0, 15.0), Rotation::R180, &r);
+        let env90 = legend_envelope(&p, "fp_1", mm(15.0, 15.0), Rotation::R90, &r);
+        assert!(env180.min.y < r.min.y);
+        assert!(env90.min.x < r.min.x);
+    }
 }

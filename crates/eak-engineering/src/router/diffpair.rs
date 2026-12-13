@@ -52,26 +52,48 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
         }
     }
     .max(c.min_track_width);
+    let mut resolved_layer = CopperLayer::Top;
     let gap = match (rule.gap, rule.target_zdiff_ohm) {
         (Some(g), _) => g,
         (None, Some(z)) => {
-            match impedance::gap_for(&p.pcb.board.stackup, CopperLayer::Top, width, z) {
-                Sizing::Known {
-                    value,
-                    achieved_ohm,
-                    formula,
-                    ..
-                } => {
-                    notes.push(format!(
-                        "gap {:.3} mm derived for {z} ohm (gives {achieved_ohm:.1} ohm on the top layer; {formula})",
-                        value as f64 / 1e6
-                    ));
-                    value
+            let candidates: Vec<CopperLayer> = p
+                .pcb
+                .board
+                .stackup
+                .layer_ids()
+                .into_iter()
+                .filter(|&l| p.pcb.board.stackup.kind_of(l) != Some(LayerKind::Plane))
+                .collect();
+            let mut found = None;
+            let mut last_missing = "no routing layer in stackup".to_string();
+            for layer in candidates {
+                match impedance::gap_for(&p.pcb.board.stackup, layer, width, z) {
+                    Sizing::Known {
+                        value,
+                        achieved_ohm,
+                        formula,
+                        ..
+                    } => {
+                        resolved_layer = layer;
+                        notes.push(format!(
+                            "gap {:.3} mm derived for {z} ohm (gives {achieved_ohm:.1} ohm on {:?}; {formula})",
+                            value as f64 / 1e6,
+                            layer
+                        ));
+                        found = Some(value);
+                        break;
+                    }
+                    Sizing::Unknown { missing } => {
+                        last_missing = missing;
+                    }
                 }
-                Sizing::Unknown { missing } => {
+            }
+            match found {
+                Some(v) => v,
+                None => {
                     return Err(format!(
-                    "gap undeclared and not derivable from the {z} ohm target: missing {missing}"
-                ))
+                        "gap undeclared and not derivable from the {z} ohm target: missing {last_missing}"
+                    ))
                 }
             }
         }
@@ -81,7 +103,7 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
             )
         }
     };
-    let need = clearance::required(c, &rule.positive, &rule.negative, CopperLayer::Top);
+    let need = clearance::required(c, &rule.positive, &rule.negative, resolved_layer);
     if (gap as f64) < need - 1.0 {
         return Err(format!(
             "gap {:.3} mm is below the {:.3} mm clearance the rules require between {} and {}",
