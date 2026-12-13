@@ -35,8 +35,9 @@ fn req_finding(
     message: String,
     objects: Vec<String>,
 ) -> Finding {
+    let id = crate::report::finding_id(rule_id, &objects, &message);
     Finding {
-        id: String::new(),
+        id,
         rule_id: rule_id.into(),
         severity,
         message,
@@ -44,7 +45,9 @@ fn req_finding(
         location: None,
         measured: None,
         required: None,
-        suggested_fix: None,
+        suggested_fix: Some(
+            "Update RequirementSet or design constraints to resolve this mismatch.".into(),
+        ),
     }
 }
 
