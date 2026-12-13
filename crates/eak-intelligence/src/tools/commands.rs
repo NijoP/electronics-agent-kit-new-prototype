@@ -234,6 +234,11 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["sheet_ids"],
             ),
         ),
+        TidySheet { .. } => (
+            D::Schematic,
+            "Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid, rubber-banding attached wires and labels.",
+            obj(&[("sheet_id", nullable(sheet()))], &[]),
+        ),
         PlaceSymbol { .. } => (
             D::Schematic,
             "Place a component symbol on a sheet (imports a built-in component if needed).",
@@ -1018,6 +1023,7 @@ pub fn command_samples() -> Vec<Command> {
         ReorderSheets {
             sheet_ids: vec!["sht".into()],
         },
+        TidySheet { sheet_id: None },
         PlaceSymbol {
             sheet_id: None,
             component_id: "c".into(),
@@ -1523,7 +1529,7 @@ mod tests {
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 99);
+        assert_eq!(tools.len(), 100);
         for t in &tools {
             assert!(t
                 .spec

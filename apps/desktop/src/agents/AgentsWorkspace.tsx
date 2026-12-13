@@ -797,6 +797,17 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
 
   const handleRetryChat = async () => {
     const msgs = activeConv?.messages ?? [];
+    const lastMsg = msgs[msgs.length - 1];
+    const hadProgress =
+      lastMsg?.role === "assistant" &&
+      ((lastMsg.tool_calls?.length ?? 0) > 0 ||
+        (lastMsg.revision_after ?? 0) > (lastMsg.revision_before ?? 0));
+    if (hadProgress) {
+      await handleSendChat(
+        "Continue from where the interrupted turn left off without repeating already completed steps.",
+      );
+      return;
+    }
     const lastUser = [...msgs].reverse().find((m) => m.role === "user");
     if (lastUser) await handleSendChat(lastUser.text);
   };

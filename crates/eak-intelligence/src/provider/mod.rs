@@ -288,7 +288,7 @@ fn default_timeout_secs() -> u64 {
     120
 }
 fn default_retries() -> u32 {
-    2
+    4
 }
 
 impl ProviderConfig {

@@ -139,6 +139,10 @@ pub enum ChatEventKind {
         step: usize,
         command: String,
     },
+    RevisionApplied {
+        revision_before: u64,
+        revision_after: u64,
+    },
     ProposalCreated {
         proposal: AiProposal,
     },
@@ -421,9 +425,9 @@ pub fn send_message_with_provider(
         note: "Scoped autonomous mode in Agents workspace (non-destructive)".into(),
     });
     let max_turns = if mode == AgentMode::Autonomous {
-        32
+        96
     } else {
-        16
+        32
     };
 
     let mut agent = Agent::with_transcript(
@@ -445,6 +449,7 @@ pub fn send_message_with_provider(
         std::collections::HashMap::new();
     let mut tool_summaries: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
+    let mut last_live_rev = revision_before;
     let mut handle_stream = |ev: AgentStreamEvent| match ev {
         AgentStreamEvent::Stream(StreamEvent::TextDelta { text }) => {
             send_ev(ChatEventKind::TextDelta { text });
@@ -503,6 +508,15 @@ pub fn send_message_with_provider(
         }
         AgentStreamEvent::Lifecycle(AgentEvent::PlanStepRecorded { step, command }) => {
             send_ev(ChatEventKind::PlanStepRecorded { step, command });
+        }
+        AgentStreamEvent::Lifecycle(AgentEvent::CommandApplied { revision_after, .. }) => {
+            if mode == AgentMode::Autonomous && revision_after > last_live_rev {
+                send_ev(ChatEventKind::RevisionApplied {
+                    revision_before: last_live_rev,
+                    revision_after,
+                });
+                last_live_rev = revision_after;
+            }
         }
         AgentStreamEvent::Lifecycle(_) => {}
     };
@@ -612,6 +626,38 @@ pub fn send_message_with_provider(
 
     let next_transcript = match run_status {
         TaskRunStatus::Completed => agent.transcript().to_vec(),
+        _ if !assistant_msg.tool_calls.is_empty() || run.revision_after > revision_before => {
+            let mut t = prior_transcript;
+            t.push(eak_intelligence::message::ChatMessage::User {
+                text: prompt.trim().to_string(),
+            });
+            let steps_summary: Vec<String> = assistant_msg
+                .tool_calls
+                .iter()
+                .take(24)
+                .map(|r| {
+                    let status = if r.is_error { "error" } else { "ok" };
+                    format!("{} ({}): {}", r.name, status, r.summary)
+                })
+                .collect();
+            let mut summary_text = format!(
+                "Interrupted turn ({outcome_label}: {}). Revision moved r{revision_before} -> r{}. Executed {} tool call(s):\n- {}",
+                error_text.as_deref().unwrap_or("stopped"),
+                run.revision_after,
+                assistant_msg.tool_calls.len(),
+                steps_summary.join("\n- ")
+            );
+            if !run.final_text.trim().is_empty() {
+                summary_text.push_str("\n\nPartial response:\n");
+                summary_text.push_str(run.final_text.trim());
+            }
+            t.push(eak_intelligence::message::ChatMessage::Assistant {
+                text: summary_text,
+                tool_calls: vec![],
+                raw: None,
+            });
+            t
+        }
         _ => prior_transcript,
     };
     let updated_conv = chat.store.append_message(
@@ -806,6 +852,10 @@ pub mod cmd {
             .map_err(|e| {
                 format!("Model provider is not ready: {e}. Open Model settings to configure it.")
             })?;
+        let project_dir_for_sync = session
+            .with_engine(|e| e.dir().map(|p| p.display().to_string()))
+            .ok()
+            .flatten();
         let res = super::send_message_with_provider(
             &session,
             &ai,
@@ -817,6 +867,25 @@ pub mod cmd {
             eff_model,
             eff_mode,
             |payload| {
+                if let ChatEventKind::RevisionApplied {
+                    revision_before,
+                    revision_after,
+                } = payload.event
+                {
+                    if let Some(pid) = payload.project_id.clone() {
+                        let ch = crate::sync::RevisionChange {
+                            project_id: pid,
+                            dir: project_dir_for_sync.clone(),
+                            revision_before,
+                            revision_after,
+                            source: "agent".into(),
+                            session_id: None,
+                            areas: vec![],
+                        };
+                        let _ = app.emit(crate::sync::REVISION_EVENT, &ch);
+                    }
+                    return;
+                }
                 let _ = app.emit(CHAT_EVENT, &payload);
             },
         )?;

@@ -404,6 +404,7 @@ export type Command =
   | { type: "RenameSheet"; sheet_id: Id; name: string }
   | { type: "DeleteSheet"; sheet_id: Id }
   | { type: "ReorderSheets"; sheet_ids: Id[] }
+  | { type: "TidySheet"; sheet_id?: Id | null }
   | { type: "DeleteSheetGraphic"; graphic_id: Id }
   | { type: "DeleteBus"; bus_id: Id }
   | { type: "DeleteBusEntry"; entry_id: Id }
