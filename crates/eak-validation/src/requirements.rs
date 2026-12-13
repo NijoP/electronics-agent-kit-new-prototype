@@ -6,7 +6,7 @@
 //! impedance target, and creepage/clearance requirement produces an explicit Pass / Fail /
 //! Unknown proof in `Report`. Unknown or unconfirmed inputs are never reported as Pass.
 
-use crate::report::{Bound, Finding, Quantity, Report, Rule, Severity};
+use crate::report::{Bound, Finding, Quantity, Report, RuleInfo, Severity};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
 use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
@@ -36,6 +36,7 @@ fn req_finding(
     objects: Vec<String>,
 ) -> Finding {
     Finding {
+        id: String::new(),
         rule_id: rule_id.into(),
         severity,
         message,
@@ -43,7 +44,7 @@ fn req_finding(
         location: None,
         measured: None,
         required: None,
-        fix: None,
+        suggested_fix: None,
     }
 }
 
@@ -165,7 +166,7 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
             value: req_clr_mm,
             unit: "mm".into(),
         });
-        finding.fix = Some(format!(
+        finding.suggested_fix = Some(format!(
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
         f.push(finding);
@@ -255,7 +256,7 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
             value: limit_mw_cm2,
             unit: "mW/cm2".into(),
         });
-        finding.fix = Some(
+        finding.suggested_fix = Some(
             "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
                 .into(),
         );
@@ -480,22 +481,22 @@ pub fn run(p: &Project) -> Report {
     let trace = trace_requirements(p, &mut f);
 
     let rules = vec![
-        Rule {
+        RuleInfo {
             id: "DRC-029".into(),
-            title: "IEC-style creepage and clearance".into(),
-            limit: "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude".into(),
+            description: "IEC-style creepage and clearance".into(),
+            parameters: "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude".into(),
             source: "IEC-60664-1 (table not verified against standard text)".into(),
         },
-        Rule {
+        RuleInfo {
             id: "DRC-030".into(),
-            title: "Thermal power density".into(),
-            limit: "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget".into(),
+            description: "Thermal power density".into(),
+            parameters: "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget".into(),
             source: "EAK thermal heuristic".into(),
         },
-        Rule {
+        RuleInfo {
             id: "DRC-031".into(),
-            title: "Executable requirements traceability".into(),
-            limit: "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB".into(),
+            description: "Executable requirements traceability".into(),
+            parameters: "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB".into(),
             source: "EAK RequirementSet".into(),
         },
     ];
@@ -539,9 +540,9 @@ mod tests {
             derived_from: vec![],
             owner: Some("engineer".into()),
             risk_if_wrong: None,
-            rationale: None,
-            revised_at_ms: 0,
-            revised_at_revision: 0,
+            note: None,
+            updated_at_ms: 0,
+            updated_revision: 0,
             conflicts: vec![],
         }
     }
@@ -555,7 +556,7 @@ mod tests {
             Point::mm(20.0, 20.0),
             Point::mm(0.0, 20.0),
         ];
-        p.pcb.board.stackup = Stackup::four_layer(1_600_000, 1.0, 0.5, "FR4", 4.5);
+        p.pcb.board.stackup = Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR4", 4.5);
 
         // 240 V working voltage with 0.2 mm clearance -> DRC-029 Fail
         p.requirement_set.fields.insert(
