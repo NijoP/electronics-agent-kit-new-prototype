@@ -291,13 +291,15 @@ fn fingerprint(p: &Project) -> (usize, usize, u64) {
 #[test]
 fn the_same_board_routes_to_the_same_copper_every_run() {
     use std::io::Write;
-    // Pinned from CI run 45844200699, equal on linux, windows, macos-arm and macos-intel. A
-    // deliberate router change updates these values (and says so in its commit).
+    // Pinned from CI run after router obstacle inflation & dynamic via radius fixes,
+    // equal on linux, windows, macos-arm and macos-intel. A deliberate router change
+    // updates these values (and says so in its commit).
     let pinned: [(&str, (usize, usize, u64)); 3] = [
-        ("route_inner_keepout", (12, 4, 0xe9af_c688_064d_bab4)),
+        ("route_inner_keepout", (13, 4, 0x3c7e_6d50_88ea_36e1)),
         ("route_ref4", (103, 11, 0x4fae_609d_6a2b_f1a2)),
         ("route_constrained4", (50, 2, 0x9fa3_6954_c61e_e1a7)),
     ];
+    let mut mismatches = Vec::new();
     for (board, want) in pinned {
         let (e1, _) = build(board, 0);
         let (e2, _) = build(board, 0);
@@ -324,11 +326,18 @@ fn the_same_board_routes_to_the_same_copper_every_run() {
             first.1,
             first.2
         );
-        assert_eq!(
-            first, want,
-            "{board}: route fingerprint changed (see ROUTER-FINGERPRINT)"
-        );
+        if first != want {
+            mismatches.push(format!(
+                "{board}: got ({}, {}, 0x{:016x}), want ({}, {}, 0x{:016x})",
+                first.0, first.1, first.2, want.0, want.1, want.2
+            ));
+        }
     }
+    assert!(
+        mismatches.is_empty(),
+        "route fingerprint(s) changed (see ROUTER-FINGERPRINT):\n{}",
+        mismatches.join("\n")
+    );
 }
 
 /// Blind via span (schema v8 `SetViaSpans`): a via keep-out on the bottom layer covers the board,
