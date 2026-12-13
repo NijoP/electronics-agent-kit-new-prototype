@@ -5,7 +5,7 @@
 //! - Lossless `eak_core::to_json` / `from_json` round-trip and `migrate()` idempotency at checkpoints.
 //! - Zero panics on invalid inputs (stale revisions, missing symbol IDs, invalid outlines/stackups).
 
-use eak_core::{from_json, migrate, to_json, Point, Project, Rotation, Stackup, FR4_ER};
+use eak_core::{from_json, migrate::migrate, to_json, Point, Project, Rotation, Stackup, FR4_ER};
 use eak_runtime::command::Command;
 use eak_runtime::engine::{Actor, CommandRequest, Engine};
 
@@ -32,7 +32,7 @@ impl Rng {
 
 fn run_fuzz_seed(seed: u64, steps: usize) {
     let mut rng = Rng(seed);
-    let mut engine = Engine::in_memory(Project::new(format!("prop-seed-{seed}")));
+    let mut engine = Engine::in_memory(Project::new(&format!("prop-seed-{seed}")));
     let actor = Actor::human();
     let mut placed_symbols = Vec::new();
 
