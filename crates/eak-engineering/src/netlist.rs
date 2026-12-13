@@ -62,6 +62,9 @@ pub struct Netlist {
     /// Bus entry id -> the net its wire side reaches (`None`: no named or pinned net).
     #[serde(default)]
     pub bus_entries: BTreeMap<Id, Option<String>>,
+    /// Deterministic diagnostics when multiple conflicting labels share one net.
+    #[serde(default)]
+    pub name_conflicts: Vec<String>,
 }
 
 struct Dsu(Vec<usize>);
@@ -109,12 +112,21 @@ fn join_by_key<K: Ord>(dsu: &mut Dsu, firsts: &mut BTreeMap<K, usize>, key: K, i
 
 pub fn build(p: &Project) -> Netlist {
     let sch = &p.schematic;
-    // Labels lying on a bus are bus ports, not electrical nodes.
+    // Labels lying on a bus (or on a bus-entry's bus endpoint) are bus ports, not electrical nodes.
     let mut bus_ports: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     let mut port_labels: BTreeSet<Id> = BTreeSet::new();
     for l in sch.labels.values() {
         for b in sch.buses.values() {
-            if b.sheet_id == l.sheet_id && b.touches(l.position, ON_SEGMENT_TOL_NM) {
+            if b.sheet_id != l.sheet_id {
+                continue;
+            }
+            let on_bus = b.touches(l.position, ON_SEGMENT_TOL_NM);
+            let on_bus_entry = sch.bus_entries.values().any(|be| {
+                be.sheet_id == b.sheet_id
+                    && b.touches(be.bus_point, ON_SEGMENT_TOL_NM)
+                    && (l.position.dist(be.bus_point) <= ON_SEGMENT_TOL_NM as f64)
+            });
+            if on_bus || on_bus_entry {
                 bus_ports
                     .entry(b.id.clone())
                     .or_default()
@@ -256,9 +268,10 @@ pub fn build(p: &Project) -> Netlist {
         let mut pins = Vec::new();
         let mut label_ids = Vec::new();
         let mut wire_ids = BTreeSet::new();
+        let mut global_names = BTreeSet::new();
+        let mut local_names = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut power = false;
-        let mut global_name = false;
         let mut local_sheet: Option<&Id> = None;
         let mut entries = Vec::new();
         for &i in members {
@@ -269,9 +282,12 @@ pub fn build(p: &Project) -> Netlist {
                     names.insert(l.name.clone());
                     power |= l.kind == LabelKind::Power;
                     if l.connects_globally() {
-                        global_name = true;
-                    } else if local_sheet.is_none() {
-                        local_sheet = Some(&l.sheet_id);
+                        global_names.insert(l.name.clone());
+                    } else {
+                        local_names.insert(l.name.clone());
+                        if local_sheet.is_none() {
+                            local_sheet = Some(&l.sheet_id);
+                        }
                     }
                     label_ids.push(id.clone());
                 }
@@ -298,17 +314,25 @@ pub fn build(p: &Project) -> Netlist {
         pins.sort_by(|a, b| {
             (&a.refdes, &a.pin, &a.symbol_id).cmp(&(&b.refdes, &b.pin, &b.symbol_id))
         });
-        let base = match names.iter().next() {
-            Some(n) if global_name => n.clone(),
-            Some(n) => {
-                let sheet = local_sheet
-                    .and_then(|s| sch.sheets.get(s))
-                    .map(|s| s.name.as_str())
-                    .unwrap_or("");
-                format!("{sheet}/{n}")
-            }
-            None => format!("N_{}_{}", pins[0].refdes, pins[0].pin),
+        let base = if let Some(gn) = global_names.iter().next() {
+            gn.clone()
+        } else if let Some(ln) = local_names.iter().next() {
+            let sheet = local_sheet
+                .and_then(|s| sch.sheets.get(s))
+                .map(|s| s.name.as_str())
+                .unwrap_or("");
+            format!("{sheet}/{ln}")
+        } else {
+            format!("N_{}_{}", pins[0].refdes, pins[0].pin)
         };
+        if names.len() > 1 {
+            let joined: Vec<&str> = names.iter().map(String::as_str).collect();
+            nl.name_conflicts.push(format!(
+                "net '{}' has conflicting labels: {}",
+                base,
+                joined.join(", ")
+            ));
+        }
         let mut name = base.clone();
         let mut k = 2;
         while used_names.contains(&name) {
@@ -555,5 +579,49 @@ mod tests {
         assert!(!nl.buses["bus_1"].exported);
         assert_eq!(net_of(&nl, "R2"), "D0");
         assert_eq!(net_of(&nl, "R1"), "Main/D0");
+    }
+
+    #[test]
+    fn global_net_name_beats_earlier_local_label_and_records_conflict() {
+        let mut p = Project::new("net-conflict");
+        let mm = Point::mm;
+        let s1 = p.schematic.sheets[0].id.clone();
+        p.schematic.wires.insert(
+            "w1".into(),
+            eak_core::Wire {
+                id: "w1".into(),
+                sheet_id: s1.clone(),
+                a: mm(0.0, 0.0),
+                b: mm(10.0, 0.0),
+            },
+        );
+        p.schematic.labels.insert(
+            "l_loc".into(),
+            NetLabel {
+                id: "l_loc".into(),
+                sheet_id: s1.clone(),
+                name: "aaa_local".into(),
+                position: mm(0.0, 0.0),
+                kind: LabelKind::Net,
+                scope: NetScope::Local,
+            },
+        );
+        p.schematic.labels.insert(
+            "l_pwr".into(),
+            NetLabel {
+                id: "l_pwr".into(),
+                sheet_id: s1,
+                name: "VCC".into(),
+                position: mm(10.0, 0.0),
+                kind: LabelKind::Power,
+                scope: NetScope::Global,
+            },
+        );
+        let nl = build(&p);
+        assert!(
+            nl.nets.contains_key("VCC"),
+            "global/power net must not be shadowed by aaa_local"
+        );
+        assert!(!nl.name_conflicts.is_empty());
     }
 }

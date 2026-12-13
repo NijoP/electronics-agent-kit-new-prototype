@@ -208,6 +208,8 @@ struct Grid {
     no_via_on: Vec<Vec<bool>>,
     /// Allowed blind/buried spans, shortest first (empty = through vias only).
     spans: Vec<SpanRule>,
+    /// Cell radius around a via center checked by `via_ok_on`.
+    via_cell_radius: i64,
 }
 
 impl Grid {
@@ -241,13 +243,16 @@ impl Grid {
             no_via: vec![false; n],
             no_via_on: vec![vec![false; n]; self.owner.len()],
             spans: self.spans.clone(),
+            via_cell_radius: self.via_cell_radius,
         }
     }
-    /// Cells whose centre lies in `shape` grown by `inflate`.
+    /// Cells whose centre lies in `shape` grown by at least `0.5 * sqrt(2) * pitch` so thin
+    /// diagonal tracks/keep-outs cannot slip between cell centres.
     fn cells(&self, shape: &Shape, inflate: f64) -> Vec<usize> {
+        let half_diag = self.pitch as f64 * std::f64::consts::FRAC_1_SQRT_2;
         let s = Shape {
             core: shape.core.clone(),
-            radius: shape.radius + inflate,
+            radius: shape.radius + inflate.max(half_diag),
         };
         let bb = s.bbox();
         let c0 = ((bb.min.x - self.origin.x) / self.pitch - 1).max(0) as usize;
@@ -287,10 +292,11 @@ impl Grid {
     /// As `via_ok`, for a via that only spans planes `lo..=hi`.
     fn via_ok_on(&self, c: usize, r: usize, net: u32, lo: usize, hi: usize) -> bool {
         let i = self.idx(c, r);
+        let rad = self.via_cell_radius.max(1);
         !self.no_via[i]
             && (lo..=hi).all(|l| !self.no_via_on[l][i])
-            && (-1i64..=1).all(|dr| {
-                (-1i64..=1).all(|dc| {
+            && (-rad..=rad).all(|dr| {
+                (-rad..=rad).all(|dc| {
                     let (x, y) = (c as i64 + dc, r as i64 + dr);
                     x >= 0 && y >= 0 && x < self.cols as i64 && y < self.rows as i64 && {
                         let j = self.idx(x as usize, y as usize);
@@ -480,6 +486,8 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     let rows = (bb.height() / pitch) as usize + 1;
     let n = cols * rows;
     let spans = span_rules(c, &layers);
+    let via_reach_nm = c.default_class.via_diameter / 2 + c.clearance;
+    let via_cell_radius = ((via_reach_nm as f64) / (pitch as f64)).ceil().max(1.0) as i64;
     let mut base = Grid {
         origin: bb.min,
         pitch,
@@ -489,6 +497,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         no_via: vec![false; n],
         no_via_on: vec![vec![false; n]; nl],
         spans: spans.clone(),
+        via_cell_radius,
     };
 
     // Net ids.
@@ -2481,6 +2490,7 @@ mod tests {
             no_via: vec![false; cols * rows],
             no_via_on: vec![vec![false; cols * rows]; layers],
             spans: vec![],
+            via_cell_radius: 1,
         }
     }
 
@@ -2725,5 +2735,28 @@ mod tests {
         let mut no_drill = g.clone();
         no_drill.no_via = vec![true; 45];
         assert!(route(&no_drill).is_none());
+    }
+
+    #[test]
+    fn diagonal_obstacle_does_not_slip_between_cells_and_via_radius_scales() {
+        let mut g = grid(10, 10, 2);
+        g.pitch = 200_000; // 0.2 mm
+                           // Thin diagonal segment crossing between cell centers at (2,2)-(3,3).
+        let diag = Shape {
+            core: Core::Segment(Point::new(300_000, 500_000), Point::new(500_000, 300_000)),
+            radius: 10_000.0,
+        };
+        let marked = g.cells(&diag, 0.0);
+        assert!(
+            !marked.is_empty(),
+            "half-diagonal cell inflation must catch thin diagonal obstacles"
+        );
+
+        // Larger via_cell_radius rejects vias closer than the dynamic radius.
+        g.via_cell_radius = 2;
+        let blk = g.idx(5, 5);
+        g.owner[0][blk] = MULTI;
+        assert!(!g.via_ok_on(3, 5, 1, 0, 1));
+        assert!(g.via_ok_on(2, 5, 1, 0, 1));
     }
 }

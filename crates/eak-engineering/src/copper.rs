@@ -294,6 +294,27 @@ impl ZoneFill {
 }
 
 pub const ZONE_FILL_PITCH: Nm = 100_000; // 0.1 mm
+pub const MAX_ZONE_CELLS: usize = 250_000;
+
+/// Adaptive raster pitch: uses `ZONE_FILL_PITCH` (0.1 mm) on normal boards and scales up
+/// smoothly on large boards so each zone stays within `MAX_ZONE_CELLS`.
+pub fn adaptive_fill_pitch(bb: &Rect) -> Nm {
+    let cols_base = (bb.width() / ZONE_FILL_PITCH) as u128 + 1;
+    let rows_base = (bb.height() / ZONE_FILL_PITCH) as u128 + 1;
+    if cols_base.saturating_mul(rows_base) <= MAX_ZONE_CELLS as u128 {
+        return ZONE_FILL_PITCH;
+    }
+    let area = (bb.width().max(1) as f64) * (bb.height().max(1) as f64);
+    let raw = (area / MAX_ZONE_CELLS as f64).sqrt();
+    let step = 50_000.0;
+    ((raw / step).ceil() as Nm).max(2) * 50_000
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReliefMode {
+    Thermal,
+    Solid,
+}
 
 /// Thermal-relief geometry applied to same-net pads inside a zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,23 +323,31 @@ pub struct ReliefRule {
     pub gap: Nm,
     /// Nominal width of each spoke.
     pub spoke_width: Nm,
+    /// Thermal-relief vs solid direct connection.
+    pub mode: ReliefMode,
 }
 
 /// Relief parameters used for zone `z`.
 pub fn relief_rule(p: &Project, z: &Zone) -> ReliefRule {
-    // shortcut: gap = zone clearance and spoke width = the zone net's class track width (never
-    // below the minimum track width), because the EAK-IR `Zone` has no thermal-relief fields;
-    // upgrade when an ADR adds per-zone/per-pad relief settings (gap, spoke width, count, solid).
     let c = &p.constraints;
     ReliefRule {
         gap: z.clearance.max(0),
         spoke_width: c.class_for(&z.net).track_width.max(c.min_track_width),
+        mode: ReliefMode::Thermal,
     }
 }
 
-/// Spoke directions, in order +X, +Y, -X, -Y (spokes are axis-aligned: pads rotate in
-/// quarter turns only).
+/// Per-zone / per-pad configurable relief rule.
+pub fn relief_rule_with_mode(p: &Project, z: &Zone, mode: ReliefMode) -> ReliefRule {
+    let mut r = relief_rule(p, z);
+    r.mode = mode;
+    r
+}
+
+/// Spoke directions, in order +X, +Y, -X, -Y.
 pub const SPOKE_DIRS: [(i64, i64); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+/// 45-degree diagonal fallback spoke directions when cardinal spokes are blocked.
+pub const DIAG_SPOKE_DIRS: [(i64, i64); 4] = [(1, 1), (-1, 1), (-1, -1), (1, -1)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spoke {
@@ -460,8 +489,19 @@ pub fn fill_zone(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Option<Zo
 /// islands that a via could still anchor.
 pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Option<ZoneFill> {
     let z = p.pcb.zones.get(zone_id)?;
+    fill_zone_raw_with_relief(p, zone_id, copper, relief_rule(p, z))
+}
+
+/// Zone fill with explicit per-zone/per-pad relief rule (thermal or solid-connect).
+pub fn fill_zone_raw_with_relief(
+    p: &Project,
+    zone_id: &str,
+    copper: &[CopperItem],
+    rule: ReliefRule,
+) -> Option<ZoneFill> {
+    let z = p.pcb.zones.get(zone_id)?;
     let bb = Rect::from_points(&z.outline)?;
-    let pitch = ZONE_FILL_PITCH;
+    let pitch = adaptive_fill_pitch(&bb);
     let grid = Grid {
         origin: bb.min,
         pitch,
@@ -520,32 +560,41 @@ pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Optio
         grid.mark(&keepout, |i| allowed[i] = false);
     }
     // Thermal reliefs: a void of `gap` around every same-net pad, bridged by spokes.
-    let rule = relief_rule(p, z);
-    let pads: Vec<(&CopperItem, Point, Shape)> = copper
-        .iter()
-        .filter(|i| {
-            i.kind == ItemKind::Pad && i.layer == z.layer && i.net == z.net && !z.net.is_empty()
-        })
-        .map(|pad| {
-            let void = Shape {
-                core: pad.shape.core.clone(),
-                radius: pad.shape.radius + rule.gap as f64 + halo,
-            };
-            (pad, core_center(&pad.shape.core), void)
-        })
-        .collect();
+    // Solid-connect skips the void completely so the pad connects directly to the pour.
+    let pads: Vec<(&CopperItem, Point, Shape)> = if rule.mode == ReliefMode::Solid {
+        vec![]
+    } else {
+        copper
+            .iter()
+            .filter(|i| {
+                i.kind == ItemKind::Pad && i.layer == z.layer && i.net == z.net && !z.net.is_empty()
+            })
+            .map(|pad| {
+                let void = Shape {
+                    core: pad.shape.core.clone(),
+                    radius: pad.shape.radius + rule.gap as f64 + halo,
+                };
+                (pad, core_center(&pad.shape.core), void)
+            })
+            .collect()
+    };
     let mut in_void = vec![false; n];
     for (_, _, void) in &pads {
         grid.mark(void, |i| in_void[i] = true);
     }
     let spoke_shape = |center: Point, void: &Shape, dir: (i64, i64)| {
         let vb = void.bbox();
-        let reach = match dir {
-            (1, _) => vb.max.x - center.x,
-            (-1, _) => center.x - vb.min.x,
-            (_, 1) => vb.max.y - center.y,
-            _ => center.y - vb.min.y,
+        let rx = match dir.0 {
+            1 => vb.max.x - center.x,
+            -1 => center.x - vb.min.x,
+            _ => 0,
         };
+        let ry = match dir.1 {
+            1 => vb.max.y - center.y,
+            -1 => center.y - vb.min.y,
+            _ => 0,
+        };
+        let reach = rx.max(ry);
         Shape {
             core: Core::Segment(
                 center,
@@ -556,13 +605,15 @@ pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Optio
             radius: (rule.spoke_width + pitch) as f64 / 2.0 - 1.0,
         }
     };
-    // Start with every spoke, then drop spokes that do not reach fill (no dangling stubs)
-    // until the set is stable; removing a stub can only disconnect, so this terminates.
+    // Try cardinal spokes first; if all 4 cardinal spokes fail for a pad, fall back to
+    // 45-degree diagonal spokes (`DIAG_SPOKE_DIRS`).
+    let mut use_diag = vec![false; pads.len()];
     let mut active: Vec<Vec<bool>> = vec![vec![true; SPOKE_DIRS.len()]; pads.len()];
     let (filled, reliefs) = loop {
         let mut spoke_mask = vec![false; n];
-        for ((_, center, void), on) in pads.iter().zip(&active) {
-            for (dir, _) in SPOKE_DIRS.iter().zip(on).filter(|(_, on)| **on) {
+        for ((_, center, void), (on, &diag)) in pads.iter().zip(active.iter().zip(&use_diag)) {
+            let dirs = if diag { &DIAG_SPOKE_DIRS } else { &SPOKE_DIRS };
+            for (dir, _) in dirs.iter().zip(on).filter(|(_, on)| **on) {
                 grid.mark(&spoke_shape(*center, void, *dir), |i| spoke_mask[i] = true);
             }
         }
@@ -571,10 +622,16 @@ pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Optio
             .collect();
         let is_filled = |i: usize| filled[i];
         let mut next = active.clone();
+        let mut next_diag = use_diag.clone();
         let mut reliefs = Vec::new();
         for (k, (pad, center, void)) in pads.iter().enumerate() {
+            let dirs = if use_diag[k] {
+                &DIAG_SPOKE_DIRS
+            } else {
+                &SPOKE_DIRS
+            };
             let mut spokes = Vec::new();
-            for (d, dir) in SPOKE_DIRS.iter().enumerate() {
+            for (d, dir) in dirs.iter().enumerate() {
                 let (connected, narrowest) = if active[k][d] {
                     grid.trace_spoke(*center, *dir, &pad.shape, void, &is_filled)
                 } else {
@@ -592,6 +649,13 @@ pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Optio
                     },
                 });
             }
+            if !use_diag[k]
+                && spokes.iter().all(|s| !s.connected)
+                && point_in_polygon(*center, &z.outline)
+            {
+                next_diag[k] = true;
+                next[k] = vec![true; DIAG_SPOKE_DIRS.len()];
+            }
             if spokes.iter().any(|s| s.connected) || point_in_polygon(*center, &z.outline) {
                 reliefs.push(ThermalRelief {
                     footprint_id: pad.object_id.clone(),
@@ -601,10 +665,11 @@ pub fn fill_zone_raw(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Optio
                 });
             }
         }
-        if next == active {
+        if next == active && next_diag == use_diag {
             break (filled, reliefs);
         }
         active = next;
+        use_diag = next_diag;
     };
     let mut cells: Vec<u32> = filled
         .iter()
@@ -987,5 +1052,61 @@ mod tests {
         let f = fill(&p);
         let conn: Vec<bool> = f.reliefs[0].spokes.iter().map(|s| s.connected).collect();
         assert_eq!(conn, vec![true, false, false, false]);
+    }
+
+    #[test]
+    fn adaptive_fill_pitch_bounds_large_board_cells() {
+        let big = Rect::new(Point::mm(0.0, 0.0), Point::mm(300.0, 300.0));
+        let p = adaptive_fill_pitch(&big);
+        assert!(p > ZONE_FILL_PITCH);
+        let cols = (big.width() / p) as usize + 1;
+        let rows = (big.height() / p) as usize + 1;
+        assert!(cols * rows <= MAX_ZONE_CELLS + 10_000);
+    }
+
+    #[test]
+    fn diagonal_fallback_spokes_and_solid_connect_work() {
+        let zone = vec![
+            Point::mm(2.0, 2.0),
+            Point::mm(18.0, 2.0),
+            Point::mm(18.0, 18.0),
+            Point::mm(2.0, 18.0),
+        ];
+        let mut p = board(&[Point::mm(10.0, 10.0)], &zone);
+        // Block all 4 cardinal directions near the pad with SIG tracks, leaving diagonals open.
+        for (i, (a, b)) in [
+            (Point::mm(11.3, 9.7), Point::mm(11.3, 10.3)),
+            (Point::mm(8.7, 9.7), Point::mm(8.7, 10.3)),
+            (Point::mm(9.7, 11.3), Point::mm(10.3, 11.3)),
+            (Point::mm(9.7, 8.7), Point::mm(10.3, 8.7)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            p.pcb.tracks.insert(
+                format!("blk_{i}"),
+                Track {
+                    id: format!("blk_{i}"),
+                    layer: CopperLayer::Top,
+                    width: 200_000,
+                    a,
+                    b,
+                    net: "SIG".into(),
+                    arc_deg: None,
+                },
+            );
+        }
+        let f = fill(&p);
+        let rel = f.reliefs.iter().find(|r| r.footprint_id == "fp0").unwrap();
+        assert!(rel
+            .spokes
+            .iter()
+            .any(|s| s.connected && s.dir.0 != 0 && s.dir.1 != 0));
+
+        // Solid-connect mode produces no thermal void.
+        let z = &p.pcb.zones["z0"];
+        let solid_rule = relief_rule_with_mode(&p, z, ReliefMode::Solid);
+        let f_solid = fill_zone_raw_with_relief(&p, "z0", &collect_copper(&p), solid_rule).unwrap();
+        assert!(f_solid.reliefs.is_empty());
     }
 }

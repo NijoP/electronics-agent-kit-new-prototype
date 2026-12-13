@@ -27,11 +27,16 @@ pub struct Body {
     /// and still carries the footprint-derived envelope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<eak_core::ModelRef>,
+    /// True when the library footprint declared no `body_height` and a fallback height was used.
+    #[serde(default)]
+    pub height_unknown: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scene {
     pub outline_mm: Vec<(f64, f64)>,
+    #[serde(default)]
+    pub cutouts_mm: Vec<Vec<(f64, f64)>>,
     pub thickness_mm: f64,
     pub bodies: Vec<Body>,
     pub missing_models: Vec<String>,
@@ -81,15 +86,106 @@ pub fn build(p: &Project, g: &BoardGeometry) -> Scene {
                     kind: def.model3d.kind.clone(),
                     color: def.model3d.color.clone(),
                     model: def.model3d.model_ref.clone(),
+                    height_unknown: false,
                 });
             }
-            None => missing.push(fp.refdes.clone()),
+            None => {
+                missing.push(fp.refdes.clone());
+                let (w, d) = fp.rotation.apply_size(
+                    def.footprint.courtyard_half_w * 2,
+                    def.footprint.courtyard_half_h * 2,
+                );
+                let r = Rect::centered(fp.position, w * 85 / 100, d * 85 / 100);
+                let c = r.center();
+                let hz = 1.0;
+                bodies.push(Body {
+                    footprint_id: fp.id.clone(),
+                    symbol_id: fp.symbol_id.clone(),
+                    refdes: fp.refdes.clone(),
+                    side: fp.side,
+                    x: to_mm(c.x),
+                    y: to_mm(c.y),
+                    z: if fp.side == Side::Top {
+                        hz / 2.0
+                    } else {
+                        -t - hz / 2.0
+                    },
+                    sx: to_mm(r.width()),
+                    sy: to_mm(r.height()),
+                    sz: hz,
+                    kind: def.model3d.kind.clone(),
+                    color: def.model3d.color.clone(),
+                    model: def.model3d.model_ref.clone(),
+                    height_unknown: true,
+                });
+            }
         }
     }
+    let cutouts_mm = p
+        .pcb
+        .cutouts
+        .values()
+        .map(|cu| {
+            cu.outline
+                .iter()
+                .map(|q| (to_mm(q.x), to_mm(q.y)))
+                .collect()
+        })
+        .collect();
     Scene {
         outline_mm: g.outline.iter().map(|q| (to_mm(q.x), to_mm(q.y))).collect(),
+        cutouts_mm,
         thickness_mm: t,
         bodies,
         missing_models: missing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::BoardGeometry;
+    use eak_core::{Cutout, FootprintInstance, Point, Rotation};
+
+    #[test]
+    fn scene_includes_cutouts_and_flags_unknown_height_bodies() {
+        let mut p = Project::new("scene3d-cutouts");
+        p.pcb.cutouts.insert(
+            "c1".into(),
+            Cutout {
+                id: "c1".into(),
+                outline: vec![
+                    Point::mm(2.0, 2.0),
+                    Point::mm(5.0, 2.0),
+                    Point::mm(5.0, 5.0),
+                    Point::mm(2.0, 5.0),
+                ],
+            },
+        );
+        let mut def = p.library.get("resistor").unwrap().clone();
+        def.id = "res_no_h".into();
+        def.footprint.body_height = None;
+        p.library.insert("res_no_h".into(), def);
+        p.pcb.footprints.insert(
+            "fp1".into(),
+            FootprintInstance {
+                id: "fp1".into(),
+                symbol_id: "sym1".into(),
+                component_id: "res_no_h".into(),
+                refdes: "R1".into(),
+                value: "10k".into(),
+                position: Point::mm(10.0, 10.0),
+                rotation: Rotation::R0,
+                side: Side::Top,
+                locked: false,
+                pad_nets: Default::default(),
+            },
+        );
+        let g = BoardGeometry::build(&p);
+        let sc = build(&p, &g);
+        assert_eq!(sc.cutouts_mm.len(), 1);
+        assert_eq!(sc.missing_models, vec!["R1".to_string()]);
+        assert_eq!(sc.bodies.len(), 1);
+        assert!(sc.bodies[0].height_unknown);
     }
 }
