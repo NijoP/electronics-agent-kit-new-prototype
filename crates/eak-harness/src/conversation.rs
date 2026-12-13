@@ -1289,6 +1289,7 @@ mod tests {
                     tool_calls: vec![ToolCallRecord {
                         id: "tc1".into(),
                         name: "SetRequirementField".into(),
+                        input_preview: String::new(),
                         summary: "set rail".into(),
                         is_error: false,
                     }],
