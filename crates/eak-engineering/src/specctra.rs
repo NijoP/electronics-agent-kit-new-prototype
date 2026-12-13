@@ -381,7 +381,8 @@ pub fn parse_ses(src: &str) -> Result<SessionRoutes, SpecctraError> {
 
             let coords = &p_items[3..];
             let mut pts = Vec::with_capacity(coords.len() / 2);
-            for pair in coords.chunks_exact(2) {
+            let (pairs, _) = coords.as_chunks::<2>();
+            for pair in pairs {
                 let x = (parse_f64_node(&pair[0], "wire x")? * factor_nm).round() as Nm;
                 let y = (parse_f64_node(&pair[1], "wire y")? * factor_nm).round() as Nm;
                 pts.push(Point::new(x, y));

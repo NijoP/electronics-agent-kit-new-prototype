@@ -12,11 +12,25 @@ use std::fmt::Write as _;
 
 const FALLBACK_BODY_HEIGHT_MM: f64 = 1.0;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepExportError {
-    #[error("board has no closed outline (at least 3 vertices required for STEP export)")]
     EmptyOutline,
 }
+
+impl std::fmt::Display for StepExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StepExportError::EmptyOutline => {
+                write!(
+                    f,
+                    "board has no closed outline (at least 3 vertices required for STEP export)"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for StepExportError {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnknownHeightFallback {
@@ -214,7 +228,7 @@ pub fn export_step(project: &Project) -> Result<StepExportOutput, StepExportErro
         .iter()
         .map(|p| (to_mm(p.x), to_mm(p.y)))
         .collect();
-    let thickness_mm = to_mm(project.pcb.board.stackup.total_thickness()).max(0.1);
+    let thickness_mm = to_mm(project.pcb.board.stackup.board_thickness).max(0.1);
 
     let mut w = StepWriter::new();
     let mut solids = Vec::new();
