@@ -403,8 +403,8 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
             b_pin: "1".into(),
         },
     );
-    label(&mut e, &r1, "2", "SIG", NetScope::Sheet);
-    label(&mut e, &r2, "2", "SIG", NetScope::Sheet);
+    label(&mut e, &r1, "2", "SIG", Default::default());
+    label(&mut e, &r2, "2", "SIG", Default::default());
     let before_nets = groups(e.project());
     ok(
         &mut e,
