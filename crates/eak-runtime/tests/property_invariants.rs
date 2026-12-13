@@ -34,7 +34,7 @@ fn run_fuzz_seed(seed: u64, steps: usize) {
     let mut rng = Rng(seed);
     let mut engine = Engine::in_memory(Project::new(&format!("prop-seed-{seed}")));
     let actor = Actor::human();
-    let mut placed_symbols = Vec::new();
+    let mut placed_symbols: Vec<eak_core::Id> = Vec::new();
 
     for step in 0..steps {
         let rev_before = engine.project().revision;
