@@ -1291,7 +1291,6 @@ mod tests {
                         name: "SetRequirementField".into(),
                         summary: "set rail".into(),
                         is_error: false,
-                        duration_ms: 5,
                     }],
                     proposal_ids: vec![],
                     outcome: Some("failed".into()),

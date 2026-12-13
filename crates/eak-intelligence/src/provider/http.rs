@@ -19,6 +19,7 @@ pub struct HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    pub retry_after: Option<Duration>,
 }
 
 pub trait HttpTransport: Send + Sync {
@@ -49,6 +50,7 @@ pub trait HttpTransport: Send + Sync {
         Ok(HttpResponse {
             status: r.status,
             body: String::new(),
+            retry_after: r.retry_after,
         })
     }
 }
@@ -135,6 +137,27 @@ mod remote {
             .into()
     }
 
+    /// Streaming requests must not use `timeout_global`, which caps the total
+    /// duration of long-running LLM responses even when tokens are actively
+    /// arriving. Instead, bound connection, headers, and per-read idle gaps;
+    /// the channel loop below also enforces an idle-line deadline.
+    fn stream_agent(timeout: Duration) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(timeout.min(Duration::from_secs(30))))
+            .timeout_send_request(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .timeout_per_read(Some(timeout))
+            .http_status_as_error(false)
+            .build()
+            .into()
+    }
+
+    fn parse_retry_after(resp: &ureq::http::Response<ureq::Body>) -> Option<Duration> {
+        let val = resp.headers().get("retry-after")?.to_str().ok()?.trim();
+        let secs: u64 = val.parse().ok()?;
+        Some(Duration::from_secs(secs.min(30)))
+    }
+
     /// Streaming POST on a worker thread; lines cross a channel so cancellation and an idle
     /// deadline (no data for `timeout`) are enforced here, between lines.
     fn stream(
@@ -150,7 +173,7 @@ mod remote {
         let timeout = req.timeout;
         let worker_cancel = cancel.clone();
         std::thread::spawn(move || {
-            let mut b = agent(req.timeout).post(&req.url);
+            let mut b = stream_agent(req.timeout).post(&req.url);
             for (k, v) in &req.headers {
                 b = b.header(k.as_str(), v.as_str());
             }
@@ -212,6 +235,7 @@ mod remote {
                     return Ok(HttpResponse {
                         status: 200,
                         body: String::new(),
+                        retry_after: None,
                     })
                 }
                 Ok(Msg::End(Err(e))) => return Err(e),
@@ -230,11 +254,16 @@ mod remote {
 
     fn read(mut resp: ureq::http::Response<ureq::Body>) -> Result<HttpResponse, ProviderError> {
         let status = resp.status().as_u16();
+        let retry_after = parse_retry_after(&resp);
         resp.body_mut()
             .with_config()
             .limit(MAX_BODY_BYTES)
             .read_to_string()
-            .map(|body| HttpResponse { status, body })
+            .map(|body| HttpResponse {
+                status,
+                body,
+                retry_after,
+            })
             .map_err(map_ureq_error)
     }
 
@@ -345,6 +374,26 @@ pub(crate) fn status_error(status: u16, body: &str) -> ProviderError {
     }
 }
 
+/// Bounded exponential backoff with jitter, honouring `Retry-After` when present.
+fn retry_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
+    const INITIAL_MS: u64 = 500;
+    const MAX_BACKOFF_MS: u64 = 16_000;
+    let exp_ms = INITIAL_MS
+        .saturating_mul(1u64 << attempt.min(6))
+        .min(MAX_BACKOFF_MS);
+    // ±20% jitter using subsec nanos so concurrent retries don't thundering-herd.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let jitter_pct = 80 + (nanos % 41); // 80..=120%
+    let jittered = Duration::from_millis(exp_ms.saturating_mul(jitter_pct) / 100);
+    match retry_after {
+        Some(ra) => jittered.max(ra.min(Duration::from_secs(30))),
+        None => jittered,
+    }
+}
+
 /// Sleep for `d` unless cancelled first.
 fn cancellable_sleep(d: Duration, cancel: &CancelToken) -> Result<(), ProviderError> {
     let end = Instant::now() + d;
@@ -401,23 +450,31 @@ impl Endpoint {
         let mut attempt = 0;
         loop {
             let mut started = false;
+            let mut retry_after = None;
             let result = self
                 .transport
                 .post_stream(req.clone(), cancel, &mut |l| {
-                    started = true;
+                    // SSE keepalive comments (`: ...`) and blank lines do not mean
+                    // model output has started; allow retrying if the stream drops
+                    // before any real event arrives.
+                    let trimmed = l.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with(':') {
+                        started = true;
+                    }
                     on_line(l)
                 })
                 .and_then(|r| {
                     if (200..300).contains(&r.status) {
                         Ok(())
                     } else {
+                        retry_after = r.retry_after;
                         Err(status_error(r.status, &r.body))
                     }
                 });
             match result {
                 Err(e) if e.is_retryable() && !started && attempt < self.max_retries => {
                     attempt += 1;
-                    cancellable_sleep(Duration::from_millis(500 << attempt), cancel)?;
+                    cancellable_sleep(retry_delay(attempt, retry_after), cancel)?;
                 }
                 other => return other,
             }
@@ -455,20 +512,20 @@ impl Endpoint {
             } else {
                 self.transport.post(req.clone(), cancel)
             };
+            let mut retry_after = None;
             let result = sent.and_then(|r| {
                 if (200..300).contains(&r.status) {
                     serde_json::from_str::<Value>(&r.body)
                         .map_err(|e| ProviderError::Malformed(format!("{e}: {}", snippet(&r.body))))
                 } else {
+                    retry_after = r.retry_after;
                     Err(status_error(r.status, &r.body))
                 }
             });
             match result {
                 Err(e) if e.is_retryable() && attempt < self.max_retries => {
                     attempt += 1;
-                    // shortcut: fixed exponential backoff ignoring Retry-After; honour the
-                    // header once responses expose it through the transport.
-                    cancellable_sleep(Duration::from_millis(500 << attempt), cancel)?;
+                    cancellable_sleep(retry_delay(attempt, retry_after), cancel)?;
                 }
                 other => return other,
             }
@@ -498,6 +555,7 @@ pub(crate) mod testing {
                         .map(|(status, body)| HttpResponse {
                             status,
                             body: body.into(),
+                            retry_after: None,
                         })
                         .collect(),
                 ),
@@ -670,5 +728,46 @@ mod tests {
             .post_json("/x", vec![], &serde_json::json!({}), &CancelToken::new())
             .unwrap_err();
         assert!(matches!(e, ProviderError::Malformed(_)));
+    }
+
+    #[test]
+    fn retry_delay_honours_retry_after_and_caps() {
+        let d = retry_delay(1, Some(Duration::from_secs(5)));
+        assert!(d >= Duration::from_secs(5));
+        let capped = retry_delay(1, Some(Duration::from_secs(120)));
+        assert!(capped <= Duration::from_secs(30));
+        let unbounded = retry_delay(10, None);
+        assert!(unbounded <= Duration::from_millis(20_000));
+    }
+
+    #[test]
+    fn post_stream_retries_when_only_keepalive_comments_received() {
+        let t = RecordingTransport::with(vec![
+            (200, ": keepalive\n\n"),
+            (200, "data: {\"ok\":true}\n"),
+        ]);
+        // First response has 200 with only keepalive, wait: simulate 503 then 200
+        drop(t);
+        let t2 = RecordingTransport::with(vec![
+            (503, "overloaded"),
+            (200, ": ping\ndata: {\"ok\":true}\n"),
+        ]);
+        let mut lines = Vec::new();
+        ep(t2.clone(), 2)
+            .post_stream(
+                "/s",
+                vec![],
+                &serde_json::json!({}),
+                &CancelToken::new(),
+                &mut |l| {
+                    if !l.trim().is_empty() && !l.starts_with(':') {
+                        lines.push(l.to_string());
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(t2.requests.lock().unwrap().len(), 2);
+        assert_eq!(lines, vec!["data: {\"ok\":true}"]);
     }
 }

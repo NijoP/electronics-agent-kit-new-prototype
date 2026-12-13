@@ -425,9 +425,9 @@ pub fn send_message_with_provider(
         note: "Scoped autonomous mode in Agents workspace (non-destructive)".into(),
     });
     let max_turns = if mode == AgentMode::Autonomous {
-        32
+        96
     } else {
-        16
+        32
     };
 
     let mut agent = Agent::with_transcript(

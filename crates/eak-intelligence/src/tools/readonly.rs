@@ -241,10 +241,27 @@ fn summary(p: &Project) -> Value {
         "revision": p.revision,
         "requirements": p.requirements,
         "sheets": p.sheets_in_order().iter().map(|s| json!({"id": s.id, "name": s.name})).collect::<Vec<_>>(),
-        "symbols": p.schematic.symbols.values().map(|s| json!({
-            "id": s.id, "refdes": s.refdes, "component_id": s.component_id, "value": s.value,
-            "sheet_id": s.sheet_id, "position": s.position, "rotation": s.rotation,
-        })).collect::<Vec<_>>(),
+        "symbols": p.schematic.symbols.values().map(|s| {
+            let pins: Vec<Value> = p
+                .library
+                .get(&s.component_id)
+                .map(|def| {
+                    def.symbol
+                        .pins
+                        .iter()
+                        .map(|pin| {
+                            let wp = s.place(pin.position);
+                            json!({ "pin": pin.number, "name": pin.name, "position": wp })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({
+                "id": s.id, "refdes": s.refdes, "component_id": s.component_id, "value": s.value,
+                "sheet_id": s.sheet_id, "position": s.position, "rotation": s.rotation,
+                "pins": pins,
+            })
+        }).collect::<Vec<_>>(),
         "wires": p.schematic.wires.len(),
         "labels": p.schematic.labels.values().map(|l| json!({"id": l.id, "name": l.name, "kind": l.kind})).collect::<Vec<_>>(),
         "footprints": p.pcb.footprints.values().map(|f| json!({

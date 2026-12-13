@@ -355,3 +355,55 @@ fn deleting_an_empty_sheet_and_undo() {
     undo(&mut e);
     assert_eq!(order(e.project()), vec![s1, s2, s3]);
 }
+
+#[test]
+fn add_sheet_rejects_duplicate_name_case_insensitively() {
+    let mut e = Engine::new_empty("dup");
+    let first = ok(
+        &mut e,
+        C::AddSheet {
+            name: "Power".into(),
+        },
+    );
+    assert!(first.accepted);
+    let dup = run(
+        &mut e,
+        C::AddSheet {
+            name: "  power ".into(),
+        },
+    );
+    assert!(!dup.accepted);
+    assert!(matches!(dup.error, Some(CommandError::Precondition(_))));
+}
+
+#[test]
+fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
+    let mut e = Engine::new_empty("tidy");
+    let s1 = e.project().sheets_in_order()[0].id.clone();
+    let r1 = place(&mut e, &s1, 10.0);
+    let r2 = place(&mut e, &s1, 10.0);
+    ok(
+        &mut e,
+        C::ConnectPins {
+            a_symbol: r1.clone(),
+            a_pin: "1".into(),
+            b_symbol: r2.clone(),
+            b_pin: "2".into(),
+        },
+    );
+    let before_nets = groups(e.project());
+    ok(
+        &mut e,
+        C::TidySheet {
+            sheet_id: Some(s1.clone()),
+        },
+    );
+    let p1 = e.project().schematic.symbols[&r1].position;
+    let p2 = e.project().schematic.symbols[&r2].position;
+    assert_ne!(p1, p2, "TidySheet must separate overlapping symbols");
+    assert_eq!(
+        before_nets,
+        groups(e.project()),
+        "TidySheet must preserve netlist connectivity"
+    );
+}

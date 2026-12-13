@@ -142,6 +142,12 @@ pub enum Command {
     ReorderSheets {
         sheet_ids: Vec<Id>,
     },
+    /// Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid while
+    /// rubber-banding attached wire ends and net labels so connectivity stays intact.
+    TidySheet {
+        #[serde(default)]
+        sheet_id: Option<Id>,
+    },
     PlaceSymbol {
         sheet_id: Option<Id>,
         component_id: String,
@@ -751,6 +757,7 @@ impl Command {
             | SetComponentProperties { .. }
             | AddSheet { .. }
             | ReorderSheets { .. }
+            | TidySheet { .. }
             | PlaceSymbol { .. }
             | MoveSymbol { .. }
             | RotateSymbol { .. }
@@ -1409,6 +1416,32 @@ fn connection_points_of(p: &Project, s: &SymbolInstance) -> Vec<Point> {
         .unwrap_or_default()
 }
 
+/// World-space bounding box `(min_x, min_y, max_x, max_y)` in nanometres for a placed
+/// schematic symbol, padded slightly beyond its pin envelope so body + refdes stay clear.
+fn symbol_bounds_nm(p: &Project, s: &SymbolInstance) -> (i64, i64, i64, i64) {
+    const PAD: i64 = 3_810_000; // 3.81 mm around pin envelope
+    let pts = connection_points_of(p, s);
+    if pts.is_empty() {
+        return (
+            s.position.x - 5_080_000,
+            s.position.y - 5_080_000,
+            s.position.x + 5_080_000,
+            s.position.y + 5_080_000,
+        );
+    }
+    let mut min_x = s.position.x;
+    let mut max_x = s.position.x;
+    let mut min_y = s.position.y;
+    let mut max_y = s.position.y;
+    for pt in pts {
+        min_x = min_x.min(pt.x);
+        max_x = max_x.max(pt.x);
+        min_y = min_y.min(pt.y);
+        max_y = max_y.max(pt.y);
+    }
+    (min_x - PAD, min_y - PAD, max_x + PAD, max_y + PAD)
+}
+
 fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<Point> {
     pts.iter()
         .filter(|q| !allowed.contains(q) && point_segment_distance(**q, a, b) <= 1_000.0)
@@ -1682,6 +1715,21 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             *def = next;
         }
         AddSheet { name } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CommandError::Invalid("sheet name is empty".into()));
+            }
+            if let Some(existing) = p
+                .schematic
+                .sheets
+                .values()
+                .find(|s| s.name.eq_ignore_ascii_case(trimmed))
+            {
+                return Err(CommandError::Precondition(format!(
+                    "sheet named '{}' already exists (sheet_id: {})",
+                    existing.name, existing.id
+                )));
+            }
             let id = new_id("sht");
             let order = p
                 .schematic
@@ -1695,7 +1743,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 id.clone(),
                 Sheet {
                     id: id.clone(),
-                    name: name.clone(),
+                    name: trimmed.to_string(),
                     width: 297_000_000,
                     height: 210_000_000,
                     format: None,
@@ -1787,6 +1835,104 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
         }
+        TidySheet { sheet_id } => {
+            let sheet = sheet_or_first(p, sheet_id)?;
+            let sheet_w = p
+                .schematic
+                .sheets
+                .get(&sheet)
+                .map(|s| s.width)
+                .unwrap_or(297_000_000);
+            let mut syms: Vec<SymbolInstance> = p
+                .schematic
+                .symbols
+                .values()
+                .filter(|s| s.sheet_id == sheet)
+                .cloned()
+                .collect();
+            if syms.is_empty() {
+                return Err(CommandError::NothingTo("tidy: sheet has no symbols".into()));
+            }
+            syms.sort_by(|a, b| a.refdes.cmp(&b.refdes).then_with(|| a.id.cmp(&b.id)));
+
+            const GRID: i64 = 2_540_000; // 2.54 mm
+            const MARGIN_X: i64 = 25_400_000; // 25.4 mm
+            const MARGIN_Y: i64 = 25_400_000;
+            const GAP: i64 = 15_240_000; // 15.24 mm clear gap between symbol bounds
+            let max_x_limit = (sheet_w - MARGIN_X).max(MARGIN_X + 100_000_000);
+
+            let snap = |v: i64| -> i64 {
+                let r = v.rem_euclid(GRID);
+                if r * 2 >= GRID {
+                    v + (GRID - r)
+                } else {
+                    v - r
+                }
+            };
+
+            let mut cursor_x = MARGIN_X;
+            let mut cursor_y = MARGIN_Y;
+            let mut row_height: i64 = 0;
+            let mut pin_moves: Vec<(Point, Point)> = Vec::new();
+            let mut moved_any = false;
+
+            for old in &syms {
+                let (min_x, min_y, max_x, max_y) = symbol_bounds_nm(p, old);
+                let w = (max_x - min_x).max(10_160_000);
+                let h = (max_y - min_y).max(10_160_000);
+                if cursor_x > MARGIN_X && cursor_x + w > max_x_limit {
+                    cursor_x = MARGIN_X;
+                    cursor_y = snap(cursor_y + row_height + GAP);
+                    row_height = 0;
+                }
+                let target_min_x = snap(cursor_x);
+                let target_min_y = snap(cursor_y);
+                let dx = snap(target_min_x - min_x);
+                let dy = snap(target_min_y - min_y);
+                let new_pos = Point::new(old.position.x + dx, old.position.y + dy);
+
+                if new_pos != old.position {
+                    moved_any = true;
+                    let old_pins = connection_points_of(p, old);
+                    if let Some(s_mut) = p.schematic.symbols.get_mut(&old.id) {
+                        s_mut.position = new_pos;
+                    }
+                    let new_pins = connection_points_of(p, &p.schematic.symbols[&old.id]);
+                    for (op, np) in old_pins.into_iter().zip(new_pins.into_iter()) {
+                        if op != np {
+                            pin_moves.push((op, np));
+                        }
+                    }
+                }
+                cursor_x = snap(target_min_x + w + GAP);
+                row_height = row_height.max(h);
+            }
+
+            if !moved_any {
+                return Err(CommandError::NothingTo(
+                    "tidy: symbols are already cleanly arranged".into(),
+                ));
+            }
+            for w in p.schematic.wires.values_mut() {
+                if w.sheet_id != sheet {
+                    continue;
+                }
+                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == w.a) {
+                    w.a = *np;
+                }
+                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == w.b) {
+                    w.b = *np;
+                }
+            }
+            for l in p.schematic.labels.values_mut() {
+                if l.sheet_id != sheet {
+                    continue;
+                }
+                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == l.position) {
+                    l.position = *np;
+                }
+            }
+        }
         PlaceSymbol {
             sheet_id,
             component_id,
@@ -1809,20 +1955,29 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             };
             let value = value.clone().unwrap_or_else(|| def.default_value.clone());
             let id = new_id("sym");
-            p.schematic.symbols.insert(
-                id.clone(),
-                SymbolInstance {
-                    id: id.clone(),
-                    sheet_id: sheet,
-                    component_id: component_id.clone(),
-                    refdes,
-                    value,
-                    position: *position,
-                    rotation: *rotation,
-                    mirror: false,
-                    field_visibility: BTreeMap::new(),
-                },
-            );
+            let new_sym = SymbolInstance {
+                id: id.clone(),
+                sheet_id: sheet.clone(),
+                component_id: component_id.clone(),
+                refdes: refdes.clone(),
+                value,
+                position: *position,
+                rotation: *rotation,
+                mirror: false,
+                field_visibility: BTreeMap::new(),
+            };
+            let new_box = symbol_bounds_nm(p, &new_sym);
+            for other in p.schematic.symbols.values().filter(|s| s.sheet_id == sheet) {
+                let ob = symbol_bounds_nm(p, other);
+                if new_box.0 < ob.2 && new_box.2 > ob.0 && new_box.1 < ob.3 && new_box.3 > ob.1 {
+                    warnings.push(format!(
+                        "symbol {} overlaps {} on sheet {}; move one of them or run TidySheet",
+                        refdes, other.refdes, sheet
+                    ));
+                    break;
+                }
+            }
+            p.schematic.symbols.insert(id.clone(), new_sym);
             created.push(id);
         }
         MoveSymbol {
