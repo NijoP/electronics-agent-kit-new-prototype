@@ -160,6 +160,7 @@ mod tests {
                 source_url: "https://mock.invalid/parts/STM32F411RET6".into(),
                 retrieved_at_unix_s: 1_700_000_000,
                 raw_sha256: "abc123".into(),
+                raw_bytes: 128,
                 distributor_part: Some("C12345".into()),
                 manufacturer: Some("STMicroelectronics".into()),
                 mpn: Some("STM32F411RET6".into()),
@@ -177,7 +178,11 @@ mod tests {
                     value: "Cortex-M4".into(),
                 }],
                 datasheet_url: None,
-                verification: VerificationState::Unverified,
+                missing: vec![],
+                rejected: vec![],
+                datasheet: None,
+                attestation: None,
+                state: VerificationState::SearchHit,
             }])
         }
     }
@@ -200,7 +205,8 @@ mod tests {
         );
         let res = resolve(&[&adapter], &PartQuery::new("STM32F411RET6"));
         assert!(res.parts.is_empty());
-        assert_eq!(res.skipped.len(), 1);
+        assert_eq!(res.sources.len(), 1);
+        assert!(matches!(res.sources[0].status, SourceStatus::NeedsSetup(_)));
     }
 
     #[test]
@@ -214,7 +220,7 @@ mod tests {
         assert_eq!(adapter.status(), SourceStatus::Ready);
         let res = resolve(&[&adapter], &PartQuery::new("STM32F411RET6"));
         assert_eq!(res.parts.len(), 1);
-        let part = &res.parts[0];
+        let part = &res.parts[0].part;
         assert!(part.key.mpn().eq_ignore_ascii_case("STM32F411RET6"));
         assert_eq!(part.records[0].offers.len(), 1);
         assert_eq!(part.records[0].offers[0].stock, Some(250));

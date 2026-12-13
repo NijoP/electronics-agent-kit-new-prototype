@@ -751,7 +751,7 @@ mod tests {
             via_diameter: 800_000,
             via_drill: 400_000,
             nets: vec!["VCC".into()],
-            impedance_ohm: None,
+            target_z0_ohm: None,
         });
         let conn = builtin::get("CONN_1x02_P2.54").unwrap();
         p.library.insert(conn.id.clone(), conn);
@@ -849,7 +849,7 @@ mod tests {
                 position: Point::mm(10.0, 10.0),
                 rotation: Rotation::R0,
                 mirror: false,
-                properties: BTreeMap::new(),
+                field_visibility: BTreeMap::new(),
             },
         );
 
