@@ -173,7 +173,6 @@ mod tests {
                 symbol_id: "sym1".into(),
                 component_id: "res_no_h".into(),
                 refdes: "R1".into(),
-                value: "10k".into(),
                 position: Point::mm(10.0, 10.0),
                 rotation: Rotation::R0,
                 side: Side::Top,

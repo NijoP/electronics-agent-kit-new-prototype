@@ -1056,7 +1056,10 @@ mod tests {
 
     #[test]
     fn adaptive_fill_pitch_bounds_large_board_cells() {
-        let big = Rect::new(Point::mm(0.0, 0.0), Point::mm(300.0, 300.0));
+        let big = Rect {
+            min: Point::mm(0.0, 0.0),
+            max: Point::mm(300.0, 300.0),
+        };
         let p = adaptive_fill_pitch(&big);
         assert!(p > ZONE_FILL_PITCH);
         let cols = (big.width() / p) as usize + 1;
@@ -1106,7 +1109,8 @@ mod tests {
         // Solid-connect mode produces no thermal void.
         let z = &p.pcb.zones["z0"];
         let solid_rule = relief_rule_with_mode(&p, z, ReliefMode::Solid);
-        let f_solid = fill_zone_raw_with_relief(&p, "z0", &collect_copper(&p), solid_rule).unwrap();
+        let geo = crate::board::BoardGeometry::build(&p);
+        let f_solid = fill_zone_raw_with_relief(&p, "z0", &geo.copper, solid_rule).unwrap();
         assert!(f_solid.reliefs.is_empty());
     }
 }

@@ -325,7 +325,6 @@ mod tests {
                 symbol_id: "sym_1".into(),
                 component_id: "resistor".into(),
                 refdes: "R1".into(),
-                value: "10k".into(),
                 position: mm(0.0, 0.0),
                 rotation: Rotation::R0,
                 side: Side::Top,
@@ -333,7 +332,7 @@ mod tests {
                 pad_nets: Default::default(),
             },
         );
-        let res = place(&p, mm(2.0), mm(0.5));
+        let res = place(&p, eak_core::geom::mm(2.0), eak_core::geom::mm(0.5));
         assert_eq!(
             res.moves.len(),
             1,
@@ -365,7 +364,6 @@ mod tests {
                 symbol_id: "sym_1".into(),
                 component_id: "resistor".into(),
                 refdes: "R100".into(),
-                value: "10k".into(),
                 position: mm(15.0, 15.0),
                 rotation: Rotation::R180,
                 side: Side::Bottom,

@@ -585,7 +585,7 @@ mod tests {
     fn global_net_name_beats_earlier_local_label_and_records_conflict() {
         let mut p = Project::new("net-conflict");
         let mm = Point::mm;
-        let s1 = p.schematic.sheets[0].id.clone();
+        let s1 = p.schematic.sheets.keys().next().unwrap().clone();
         p.schematic.wires.insert(
             "w1".into(),
             eak_core::Wire {
@@ -604,6 +604,7 @@ mod tests {
                 position: mm(0.0, 0.0),
                 kind: LabelKind::Net,
                 scope: NetScope::Local,
+                power_style: None,
             },
         );
         p.schematic.labels.insert(
@@ -615,6 +616,7 @@ mod tests {
                 position: mm(10.0, 0.0),
                 kind: LabelKind::Power,
                 scope: NetScope::Global,
+                power_style: None,
             },
         );
         let nl = build(&p);

@@ -486,7 +486,8 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     let rows = (bb.height() / pitch) as usize + 1;
     let n = cols * rows;
     let spans = span_rules(c, &layers);
-    let via_reach_nm = c.default_class.via_diameter / 2 + c.clearance;
+    let via_reach_nm =
+        c.default_class.via_diameter / 2 + c.default_class.clearance.max(c.min_clearance);
     let via_cell_radius = ((via_reach_nm as f64) / (pitch as f64)).ceil().max(1.0) as i64;
     let mut base = Grid {
         origin: bb.min,

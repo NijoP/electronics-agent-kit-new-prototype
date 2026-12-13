@@ -76,9 +76,9 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
                     } => {
                         resolved_layer = layer;
                         notes.push(format!(
-                            "gap {:.3} mm derived for {z} ohm (gives {achieved_ohm:.1} ohm on {}; {formula})",
+                            "gap {:.3} mm derived for {z} ohm (gives {achieved_ohm:.1} ohm on {:?}; {formula})",
                             value as f64 / 1e6,
-                            layer.label()
+                            layer
                         ));
                         found = Some(value);
                         break;
