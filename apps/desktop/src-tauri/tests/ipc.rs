@@ -1415,9 +1415,3 @@ fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
-        other => panic!("expected Assistant summary, got {other:?}"),
-    }
-
-    close_project(&s).unwrap();
-    let _ = std::fs::remove_dir_all(&d);
-}
