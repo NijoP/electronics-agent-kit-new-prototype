@@ -12,7 +12,6 @@ members = [
     "crates/eak-terminal",
     "crates/eak-library",
     "crates/eak-agents",
-#    "apps/cli",
     "apps/desktop/src-tauri",
 ]
 

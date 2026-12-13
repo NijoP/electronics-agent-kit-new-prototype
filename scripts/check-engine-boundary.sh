@@ -47,6 +47,32 @@ scan() {
   return $fail
 }
 
+check_crate_layering() {
+  local root=${1:-crates} fail=0
+  local core_crates="eak-core eak-engineering eak-validation eak-manufacturing eak-runtime"
+  local forbidden='^(tauri|eak-desktop|eak-terminal|eak-intelligence|eak-agents)[[:space:]]*='
+  local c toml hits
+  for c in $core_crates; do
+    toml="$root/$c/Cargo.toml"
+    [ -f "$toml" ] || continue
+    hits=$(grep -nE "$forbidden" "$toml" || true)
+    if [ -n "$hits" ]; then
+      echo "Forbidden crate dependency in $toml (violates headless SDK boundary):"
+      echo "$hits"
+      fail=1
+    fi
+  done
+  if [ -f "$root/eak-harness/Cargo.toml" ]; then
+    hits=$(grep -nE '^(tauri|eak-desktop)[[:space:]]*=' "$root/eak-harness/Cargo.toml" || true)
+    if [ -n "$hits" ]; then
+      echo "Forbidden desktop/UI dependency in $root/eak-harness/Cargo.toml:"
+      echo "$hits"
+      fail=1
+    fi
+  fi
+  return $fail
+}
+
 if [ "${1:-}" = "--self-test" ]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -54,9 +80,13 @@ if [ "${1:-}" = "--self-test" ]; then
   if scan "$tmp" >/dev/null; then echo "self-test: an unlisted direct write was not detected"; exit 1; fi
   printf 'fn f(d:&Path,r:&R){ sourcing::write_record(d, r).unwrap(); }\n' >"$tmp/parts.rs"
   if scan "$tmp" >/dev/null; then echo "self-test: a direct record write was not detected"; exit 1; fi
+  mkdir -p "$tmp/crates/eak-core"
+  printf '[dependencies]\ntauri = "2"\n' >"$tmp/crates/eak-core/Cargo.toml"
+  if check_crate_layering "$tmp/crates" >/dev/null; then echo "self-test: forbidden crate layering dependency was not detected"; exit 1; fi
   echo "Engine-boundary self-test: OK"
   exit 0
 fi
 
 if ! scan "$desktop"; then exit 1; fi
-echo "Engine boundary: OK"
+if ! check_crate_layering crates; then exit 1; fi
+echo "Engine boundary & crate layering: OK"
