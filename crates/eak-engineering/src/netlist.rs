@@ -124,7 +124,7 @@ pub fn build(p: &Project) -> Netlist {
             let on_bus_entry = sch.bus_entries.values().any(|be| {
                 be.sheet_id == b.sheet_id
                     && b.touches(be.bus_point, ON_SEGMENT_TOL_NM)
-                    && (l.position.dist(be.bus_point) <= ON_SEGMENT_TOL_NM as f64)
+                    && (l.position.dist(be.bus_point) <= ON_SEGMENT_TOL_NM)
             });
             if on_bus || on_bus_entry {
                 bus_ports
