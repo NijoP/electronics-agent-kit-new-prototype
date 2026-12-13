@@ -39,6 +39,8 @@ COMMANDS:
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
+  export-dsn [FILE]             export Specctra .dsn for external autorouters
+  import-ses <REV> <FILE>       import Specctra .ses routes at revision REV
   design schema                 requirement spec schema, metrics, evidence labels
   design spec [FILE|JSON|-]     set the spec (no argument: show it)
   design plan <FILE|JSON|->     record a plan of typed commands (nothing runs)
@@ -235,6 +237,22 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 None => json!({}),
             },
         ),
+        "export-dsn" => (
+            "export_dsn".into(),
+            match a(1) {
+                Some(p) => json!({"output": p}),
+                None => json!({}),
+            },
+        ),
+        "import-ses" => {
+            let (Some(rev), Some(path)) = (a(1).and_then(|s| s.parse::<u64>().ok()), a(2)) else {
+                return usage("import-ses <REV> <FILE>");
+            };
+            (
+                "import_ses".into(),
+                json!({"expected_revision": rev, "path": path}),
+            )
+        }
         "call" => {
             let Some(t) = a(1) else {
                 return usage("call <TOOL> [ARGS_JSON|-]");

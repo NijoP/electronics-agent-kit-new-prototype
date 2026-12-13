@@ -28,6 +28,7 @@
 pub mod db;
 pub mod kicad;
 pub mod kicad_lib;
+pub mod kicad_project;
 pub mod mpn;
 pub mod part;
 pub mod source;
@@ -37,4 +38,4 @@ pub use eak_validation::footprint::{LandPatternSpec, PadSpec};
 pub use mpn::{discover, identify_manufacturer, Discovery, ManufacturerId, MpnMatch};
 pub use part::{Part, PartKey, PartKeyError, PartRecord, SourceId, Spec, SpecOrigin, SpecValue};
 pub use source::{resolve, PartQuery, PartSource, Resolution, SourceStatus};
-pub use sources::{lcsc::LcscSlot, local::LocalListSource};
+pub use sources::{lcsc::LcscSlot, live::LiveDistributorAdapter, local::LocalListSource};

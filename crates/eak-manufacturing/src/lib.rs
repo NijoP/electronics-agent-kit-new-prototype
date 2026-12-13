@@ -25,6 +25,7 @@ pub mod provider;
 pub mod schematic_doc;
 pub mod sourcing;
 pub mod stackup;
+pub mod step;
 pub mod xlsx;
 pub mod zip;
 

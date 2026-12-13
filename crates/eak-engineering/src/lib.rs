@@ -44,5 +44,6 @@ pub mod router;
 pub mod routing_intel;
 pub mod scene3d;
 pub mod silk;
+pub mod specctra;
 pub mod stitch;
 pub mod verify;
