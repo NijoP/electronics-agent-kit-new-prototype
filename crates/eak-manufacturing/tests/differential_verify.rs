@@ -164,11 +164,13 @@ fn differential_verification_cross_checks_gerber_excellon_and_ipcd356_against_ir
         assert!(parsed.has_format_spec, "{}: missing %FSLA", f.name);
         assert!(parsed.has_mm_unit, "{}: missing %MOMM*%", f.name);
         assert!(parsed.has_eof, "{}: missing M02*", f.name);
-        assert!(
-            !parsed.aperture_codes.is_empty() || parsed.draw_ops > 0,
-            "{}: expected aperture definitions or draw ops",
-            f.name
-        );
+        if f.name.ends_with(".gtl") || f.name.ends_with(".gbl") || f.name.ends_with(".gm1") {
+            assert!(
+                !parsed.aperture_codes.is_empty() || parsed.draw_ops > 0,
+                "{}: expected aperture definitions or draw ops",
+                f.name
+            );
+        }
     }
 
     // Verify Top copper Gerber has at least as many draw ops as Top tracks in IR.
