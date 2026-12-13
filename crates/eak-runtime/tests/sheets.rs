@@ -386,7 +386,7 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
         C::PlaceSymbol {
             sheet_id: Some(s1.clone()),
             component_id: "R_0603".into(),
-            position: Point::mm(12.0, 4.0),
+            position: Point::mm(10.0, 5.0),
             rotation: Default::default(),
             refdes: None,
             value: None,
@@ -400,9 +400,11 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
             a_symbol: r1.clone(),
             a_pin: "1".into(),
             b_symbol: r2.clone(),
-            b_pin: "2".into(),
+            b_pin: "1".into(),
         },
     );
+    label(&mut e, &r1, "2", "SIG", NetScope::Sheet);
+    label(&mut e, &r2, "2", "SIG", NetScope::Sheet);
     let before_nets = groups(e.project());
     ok(
         &mut e,
