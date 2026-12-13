@@ -13,6 +13,7 @@
 //! * [`lcsc::LcscSlot`]: the LCSC slot, always disabled and "not connected"; it makes no requests.
 
 pub mod lcsc;
+pub mod live;
 pub mod local;
 
 use crate::part::{
@@ -200,63 +201,71 @@ impl SupplierRecordSource {
 
     /// One sourcing record as a part record; `Err` says why it has no identity.
     pub fn convert(&self, r: &SourcingRecord) -> Result<PartRecord, String> {
-        let label = r
-            .distributor_part
-            .clone()
-            .or_else(|| r.mpn.clone())
-            .unwrap_or_else(|| r.source_url.clone());
-        let (Some(maker), Some(mpn)) = (r.manufacturer.as_deref(), r.mpn.as_deref()) else {
-            return Err(format!(
-                "{label}: listing states no manufacturer and MPN, so it has no part identity"
-            ));
-        };
-        let mut p = PartRecord::new(
-            maker,
-            mpn,
-            Provenance {
-                source: self.id.clone(),
-                reference: r.source_url.clone(),
-                retrieved_at_unix_s: Some(r.retrieved_at_unix_s),
-                raw_sha256: Some(r.raw_sha256.clone()),
-            },
-        )
-        .map_err(|e| format!("{label}: {e}"))?;
-        p.description = r.description.clone();
-        p.category = r.category.clone();
-        p.package = r.package.clone();
-        p.parameters = r
-            .specs
-            .iter()
-            .map(|s| Parameter {
-                name: s.name.clone(),
-                value: s.value.clone(),
-            })
-            .collect();
-        p.datasheets = r
-            .datasheet_url
-            .iter()
-            .map(|u| datasheet_link(u.as_str()))
-            .collect();
-        if r.stock.is_some() || !r.price_breaks.is_empty() {
-            p.offers.push(OfferSnapshot {
-                source: self.id.clone(),
-                supplier_pn: r.distributor_part.clone(),
-                stock: r.stock,
-                breaks: r
-                    .price_breaks
-                    .iter()
-                    .map(|b| PriceBreak {
-                        min_quantity: b.min_quantity,
-                        unit_price: b.unit_price.clone(),
-                        currency: b.currency.clone(),
-                    })
-                    .collect(),
-                retrieved_at_unix_s: r.retrieved_at_unix_s,
-                terms_note: self.terms.clone(),
-            });
-        }
-        Ok(p)
+        sourcing_record_to_part(&self.id, &self.terms, r)
     }
+}
+
+pub(crate) fn sourcing_record_to_part(
+    source_id: &SourceId,
+    terms: &str,
+    r: &SourcingRecord,
+) -> Result<PartRecord, String> {
+    let label = r
+        .distributor_part
+        .clone()
+        .or_else(|| r.mpn.clone())
+        .unwrap_or_else(|| r.source_url.clone());
+    let (Some(maker), Some(mpn)) = (r.manufacturer.as_deref(), r.mpn.as_deref()) else {
+        return Err(format!(
+            "{label}: listing states no manufacturer and MPN, so it has no part identity"
+        ));
+    };
+    let mut p = PartRecord::new(
+        maker,
+        mpn,
+        Provenance {
+            source: source_id.clone(),
+            reference: r.source_url.clone(),
+            retrieved_at_unix_s: Some(r.retrieved_at_unix_s),
+            raw_sha256: Some(r.raw_sha256.clone()),
+        },
+    )
+    .map_err(|e| format!("{label}: {e}"))?;
+    p.description = r.description.clone();
+    p.category = r.category.clone();
+    p.package = r.package.clone();
+    p.parameters = r
+        .specs
+        .iter()
+        .map(|s| Parameter {
+            name: s.name.clone(),
+            value: s.value.clone(),
+        })
+        .collect();
+    p.datasheets = r
+        .datasheet_url
+        .iter()
+        .map(|u| datasheet_link(u.as_str()))
+        .collect();
+    if r.stock.is_some() || !r.price_breaks.is_empty() {
+        p.offers.push(OfferSnapshot {
+            source: source_id.clone(),
+            supplier_pn: r.distributor_part.clone(),
+            stock: r.stock,
+            breaks: r
+                .price_breaks
+                .iter()
+                .map(|b| PriceBreak {
+                    min_quantity: b.min_quantity,
+                    unit_price: b.unit_price.clone(),
+                    currency: b.currency.clone(),
+                })
+                .collect(),
+            retrieved_at_unix_s: r.retrieved_at_unix_s,
+            terms_note: terms.to_string(),
+        });
+    }
+    Ok(p)
 }
 
 impl PartSource for SupplierRecordSource {

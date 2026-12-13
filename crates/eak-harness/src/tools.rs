@@ -288,6 +288,27 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. Never 'manufacturing-ready'.",
         empty(),
     ));
+    v.push(spec(
+        "export_dsn",
+        Read,
+        "Export the current PCB revision as a Specctra .dsn file for external autorouters. Read-only; never modifies the project.",
+        props(json!({"output": str_schema("optional path to write the .dsn file")}), &[]),
+    ));
+    v.push(ToolSpec {
+        name: "import_ses".into(),
+        category: Category::Design,
+        description: "Parse a Specctra .ses session file and apply its routed tracks and vias through Engine::execute at expected_revision.",
+        input_schema: props(
+            json!({
+                "expected_revision": {"type": "integer", "minimum": 0},
+                "path": str_schema("path to a .ses file"),
+                "ses_text": str_schema("inline .ses text (alternative to path)"),
+            }),
+            &["expected_revision"],
+        ),
+        class: Some(OperationClass::LocalWithProjectEffect),
+        rerun_checks: vec!["drc".into()],
+    });
     // Advisory knowledge retrieval (ADR-0024, `knowledge` module).
     v.push(spec(
         "knowledge_search",
@@ -854,6 +875,56 @@ fn propose_mode(
     }
 }
 
+fn build_ses_batch_command(args: &Value) -> Result<(eak_runtime::Command, Vec<String>), Fail> {
+    let ses_text = if let Some(s) = args.get("ses_text").and_then(Value::as_str) {
+        s.to_string()
+    } else if let Some(p) = args.get("path").and_then(Value::as_str) {
+        std::fs::read_to_string(p)
+            .map_err(|e| fail(ErrorCode::InvalidArguments, format!("read {p}: {e}")))?
+    } else {
+        return Err(fail(
+            ErrorCode::InvalidArguments,
+            "import_ses requires either path or ses_text",
+        ));
+    };
+    let parsed = eak_engineering::specctra::parse_ses(&ses_text)
+        .map_err(|e| fail(ErrorCode::InvalidArguments, e.to_string()))?;
+    let mut commands = Vec::with_capacity(parsed.tracks.len() + parsed.vias.len());
+    for t in parsed.tracks {
+        commands.push(eak_runtime::Command::AddTrack {
+            layer: t.layer,
+            a: t.a,
+            b: t.b,
+            width: Some(t.width),
+            net: t.net,
+            arc_deg: None,
+        });
+    }
+    for v in parsed.vias {
+        commands.push(eak_runtime::Command::AddVia {
+            position: v.position,
+            net: v.net,
+            drill: None,
+            diameter: None,
+            from: None,
+            to: None,
+        });
+    }
+    if commands.is_empty() {
+        return Err(fail(
+            ErrorCode::InvalidArguments,
+            "Specctra .ses session contained no routable tracks or vias",
+        ));
+    }
+    Ok((
+        eak_runtime::Command::Batch {
+            commands,
+            label: Some(format!("Import Specctra .ses ({})", parsed.session_name)),
+        },
+        parsed.unmapped_layers,
+    ))
+}
+
 fn propose_design(
     engine: &mut Engine,
     ctx: &CallContext,
@@ -868,8 +939,12 @@ fn propose_design(
             json!({"apply_mode": "propose"}),
         ));
     }
-    let command = decode_command(&spec.name, &command_args(args))
-        .map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
+    let command = if spec.name == "import_ses" {
+        build_ses_batch_command(args)?.0
+    } else {
+        decode_command(&spec.name, &command_args(args))
+            .map_err(|e| fail(ErrorCode::InvalidArguments, e))?
+    };
     // The same ERC gate as standing mode guards a proposed PCB synchronisation (ADR-0036).
     if carries_pcb_sync(&command) {
         crate::agent_task::pcb_sync_gate(engine).map_err(|why| {
@@ -907,8 +982,15 @@ fn design(
         "Undo" => engine.undo(expected, &actor),
         "Redo" => engine.redo(expected, &actor),
         name => {
-            let command = decode_command(name, &command_args(args))
-                .map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
+            let (command, unmapped_layers) = if name == "import_ses" {
+                build_ses_batch_command(args)?
+            } else {
+                (
+                    decode_command(name, &command_args(args))
+                        .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
+                    Vec::new(),
+                )
+            };
             // ADR-0036: PCB synchronisation needs a committed schematic and an ERC run on it.
             if carries_pcb_sync(&command) {
                 crate::agent_task::pcb_sync_gate(engine).map_err(|why| {
@@ -919,7 +1001,7 @@ fn design(
                     )
                 })?;
             }
-            engine.execute(CommandRequest {
+            let resp = engine.execute(CommandRequest {
                 expected_revision: expected,
                 actor,
                 command,
@@ -928,7 +1010,15 @@ fn design(
                     max_class: ctx.max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
-            })
+            });
+            if !unmapped_layers.is_empty() && resp.error.is_none() {
+                let mut v = serde_json::to_value(&resp)
+                    .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+                v["rerun_checks"] = json!(spec.rerun_checks);
+                v["unmapped_layers"] = json!(unmapped_layers);
+                return Ok(v);
+            }
+            resp
         }
     };
     if let Some(e) = &resp.error {
@@ -1229,6 +1319,22 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         }
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
+        }
+        "export_dsn" => {
+            let dsn = eak_engineering::specctra::export_dsn(p)
+                .map_err(|e| fail(ErrorCode::Precondition, e.to_string()))?;
+            let written_path = if let Some(out_path) = args.get("output").and_then(Value::as_str) {
+                std::fs::write(out_path, &dsn)
+                    .map_err(|e| fail(ErrorCode::Storage, format!("write {out_path}: {e}")))?;
+                Some(out_path.to_string())
+            } else {
+                None
+            };
+            Ok(json!({
+                "revision": p.revision,
+                "dsn": dsn,
+                "written_path": written_path,
+            }))
         }
         n if n.starts_with("intel_") => {
             crate::intel::read(engine, n, args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
