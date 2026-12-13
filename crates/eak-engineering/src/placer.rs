@@ -317,6 +317,8 @@ mod tests {
                 max_track_width: None,
             },
         );
+        let def = eak_core::builtin::get("resistor").unwrap();
+        p.library.insert(def.id.clone(), def);
         let fp_id = "fp_r1".to_string();
         p.pcb.footprints.insert(
             fp_id.clone(),
@@ -355,6 +357,8 @@ mod tests {
     #[test]
     fn legend_envelope_tracks_rotation_and_bottom_side() {
         let mut p = Project::new("legend-rot");
+        let def = eak_core::builtin::get("resistor").unwrap();
+        p.library.insert(def.id.clone(), def);
         let mm = Point::mm;
         p.pcb.board.outline = vec![mm(0.0, 0.0), mm(30.0, 0.0), mm(30.0, 30.0), mm(0.0, 30.0)];
         p.pcb.footprints.insert(

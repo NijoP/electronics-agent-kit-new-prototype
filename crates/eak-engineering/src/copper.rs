@@ -1090,7 +1090,7 @@ mod tests {
                 format!("blk_{i}"),
                 Track {
                     id: format!("blk_{i}"),
-                    layer: CopperLayer::Top,
+                    layer: CopperLayer::Bottom,
                     width: 200_000,
                     a,
                     b,
@@ -1107,10 +1107,10 @@ mod tests {
             .any(|s| s.connected && s.dir.0 != 0 && s.dir.1 != 0));
 
         // Solid-connect mode produces no thermal void.
-        let z = &p.pcb.zones["z0"];
+        let z = &p.pcb.zones["z"];
         let solid_rule = relief_rule_with_mode(&p, z, ReliefMode::Solid);
         let geo = crate::board::BoardGeometry::build(&p);
-        let f_solid = fill_zone_raw_with_relief(&p, "z0", &geo.copper, solid_rule).unwrap();
+        let f_solid = fill_zone_raw_with_relief(&p, "z", &geo.copper, solid_rule).unwrap();
         assert!(f_solid.reliefs.is_empty());
     }
 }

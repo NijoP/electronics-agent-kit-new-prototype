@@ -162,7 +162,7 @@ mod tests {
                 ],
             },
         );
-        let mut def = p.library.get("resistor").unwrap().clone();
+        let mut def = eak_core::builtin::get("resistor").unwrap();
         def.id = "res_no_h".into();
         def.footprint.body_height = None;
         p.library.insert("res_no_h".into(), def);
