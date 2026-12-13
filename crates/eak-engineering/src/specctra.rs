@@ -243,7 +243,7 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
             }
         }
     }
-    for net in &nl.nets {
+    for net in nl.nets.values() {
         let entry = net_pins.entry(net.name.clone()).or_default();
         for conn in &net.pins {
             if let Some(sym) = project.schematic.symbols.get(&conn.symbol_id) {
