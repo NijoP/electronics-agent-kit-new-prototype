@@ -7,7 +7,7 @@
 use crate::kicad::{mm_text, quote, Export, GENERATOR};
 use eak_core::geom::{Nm, Point, Rotation};
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
-use eak_core::{CopperLayer, Project, Side};
+use eak_core::{CopperLayer, LabelKind, NetScope, Project, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -179,14 +179,12 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
     }
 
     // Net classes
-    for (name, nc) in &project.pcb.net_classes {
-        writeln!(out, "  (net_class {} \"\"", quote(name)).unwrap();
+    for nc in &project.constraints.net_classes {
+        writeln!(out, "  (net_class {} \"\"", quote(&nc.name)).unwrap();
         writeln!(out, "    (clearance {})", mm_text(nc.clearance)).unwrap();
         writeln!(out, "    (trace_width {})", mm_text(nc.track_width)).unwrap();
-        for (net_name, class_name) in &project.pcb.net_class_map {
-            if class_name == name {
-                writeln!(out, "    (add_net {})", quote(net_name)).unwrap();
-            }
+        for net_name in &nc.nets {
+            writeln!(out, "    (add_net {})", quote(net_name)).unwrap();
         }
         writeln!(out, "  )").unwrap();
     }
@@ -250,10 +248,10 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                     out,
                     "    (pad {} smd rect (at {} {}) (size {} {}) (layers \"{layer}\"){net_clause})",
                     quote(&pad.number),
-                    mm_text(pad.offset.x),
-                    mm_text(pad.offset.y),
-                    mm_text(pad.size.0),
-                    mm_text(pad.size.1)
+                    mm_text(pad.position.x),
+                    mm_text(pad.position.y),
+                    mm_text(pad.size_x),
+                    mm_text(pad.size_y)
                 )
                 .unwrap();
             }
@@ -623,29 +621,31 @@ pub fn export_kicad_sch(project: &Project) -> Export {
         writeln!(out, "  )").unwrap();
     }
 
-    for sheet in project.schematic.sheets.values() {
-        for w in &sheet.wires {
-            writeln!(
-                out,
-                "  (wire (pts (xy {} {}) (xy {} {})))",
-                mm_text(w.a.x),
-                mm_text(w.a.y),
-                mm_text(w.b.x),
-                mm_text(w.b.y)
-            )
-            .unwrap();
-        }
-        for l in &sheet.labels {
-            let head = if l.global { "global_label" } else { "label" };
-            writeln!(
-                out,
-                "  ({head} {} (at {} {} 0))",
-                quote(&l.name),
-                mm_text(l.position.x),
-                mm_text(l.position.y)
-            )
-            .unwrap();
-        }
+    for w in project.schematic.wires.values() {
+        writeln!(
+            out,
+            "  (wire (pts (xy {} {}) (xy {} {})))",
+            mm_text(w.a.x),
+            mm_text(w.a.y),
+            mm_text(w.b.x),
+            mm_text(w.b.y)
+        )
+        .unwrap();
+    }
+    for l in project.schematic.labels.values() {
+        let head = if l.scope == NetScope::Global || l.kind == LabelKind::PowerPort {
+            "global_label"
+        } else {
+            "label"
+        };
+        writeln!(
+            out,
+            "  ({head} {} (at {} {} 0))",
+            quote(&l.name),
+            mm_text(l.position.x),
+            mm_text(l.position.y)
+        )
+        .unwrap();
     }
 
     writeln!(out, ")").unwrap();
@@ -744,19 +744,15 @@ mod tests {
             Point::mm(50.0, 40.0),
             Point::mm(0.0, 40.0),
         ];
-        p.pcb.net_classes.insert(
-            "Power".into(),
-            NetClass {
-                name: "Power".into(),
-                track_width: 500_000,
-                clearance: 300_000,
-                via_diameter: 800_000,
-                via_drill: 400_000,
-                diff_pair: None,
-                max_voltage_v: Some(12.0),
-            },
-        );
-        p.pcb.net_class_map.insert("VCC".into(), "Power".into());
+        p.constraints.net_classes.push(NetClass {
+            name: "Power".into(),
+            track_width: 500_000,
+            clearance: 300_000,
+            via_diameter: 800_000,
+            via_drill: 400_000,
+            nets: vec!["VCC".into()],
+            impedance_ohm: None,
+        });
         let conn = builtin::get("CONN_1x02_P2.54").unwrap();
         p.library.insert(conn.id.clone(), conn);
         let mut pad_nets = BTreeMap::new();
@@ -815,28 +811,38 @@ mod tests {
             Sheet {
                 id: "sheet1".into(),
                 name: "Main".into(),
-                wires: vec![Wire {
-                    id: "w1".into(),
-                    a: Point::mm(10.0, 10.0),
-                    b: Point::mm(25.0, 10.0),
-                }],
-                junctions: vec![],
-                labels: vec![eak_core::NetLabel {
-                    id: "l1".into(),
-                    name: "VCC".into(),
-                    position: Point::mm(20.0, 10.0),
-                    global: true,
-                }],
-                no_connects: vec![],
-                bus_entries: vec![],
-                graphics: vec![],
+                width: 297_000_000,
+                height: 210_000_000,
+                format: None,
+                order: 0,
+            },
+        );
+        p.schematic.wires.insert(
+            "w1".into(),
+            Wire {
+                id: "w1".into(),
+                sheet_id: "sheet1".into(),
+                a: Point::mm(10.0, 10.0),
+                b: Point::mm(25.0, 10.0),
+            },
+        );
+        p.schematic.labels.insert(
+            "l1".into(),
+            eak_core::NetLabel {
+                id: "l1".into(),
+                sheet_id: "sheet1".into(),
+                name: "VCC".into(),
+                position: Point::mm(20.0, 10.0),
+                kind: LabelKind::PowerPort,
+                scope: NetScope::Global,
+                power_style: None,
             },
         );
         p.schematic.symbols.insert(
             "s1".into(),
             SymbolInstance {
                 id: "s1".into(),
-                sheet: "sheet1".into(),
+                sheet_id: "sheet1".into(),
                 component_id: "CONN_1x02_P2.54".into(),
                 refdes: "J1".into(),
                 value: "Header_2".into(),

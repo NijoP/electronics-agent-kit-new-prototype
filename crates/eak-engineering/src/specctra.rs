@@ -132,7 +132,7 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     for entry in &project.pcb.board.stackup.layers {
         let kind = match entry.kind {
             LayerKind::Plane => "power",
-            LayerKind::Signal | LayerKind::Mixed => "signal",
+            LayerKind::Signal => "signal",
         };
         writeln!(out, "    (layer {} (type {kind}))", layer_name(entry.layer)).unwrap();
     }
@@ -143,12 +143,12 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     write!(out, " {} {}", mm_str(outline[0].x), mm_str(outline[0].y)).unwrap();
     writeln!(out, "))").unwrap();
     writeln!(out, "    (via \"eak_via\")").unwrap();
-    let rules = &project.pcb.rules;
+    let def_class = &project.constraints.default_class;
     writeln!(
         out,
         "    (rule (width {}) (clearance {}))",
-        mm_str(rules.min_track_width),
-        mm_str(rules.min_clearance)
+        mm_str(def_class.track_width),
+        mm_str(def_class.clearance)
     )
     .unwrap();
     writeln!(out, "  )").unwrap();
@@ -188,23 +188,23 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     // Library: images and padstacks.
     let mut padstack_names = BTreeSet::new();
     writeln!(out, "  (library").unwrap();
-    for comp_id in by_comp.keys() {
+    for &comp_id in by_comp.keys() {
         writeln!(out, "    (image {}", quote_id(comp_id)).unwrap();
-        if let Some(def) = project.library.get(*comp_id) {
+        if let Some(def) = project.library.get(comp_id) {
             for pad in &def.footprint.pads {
                 let ps_name = format!(
                     "pad_{}x{}",
-                    mm_str(pad.size.0).replace('.', "_"),
-                    mm_str(pad.size.1).replace('.', "_")
+                    mm_str(pad.size_x).replace('.', "_"),
+                    mm_str(pad.size_y).replace('.', "_")
                 );
-                padstack_names.insert((ps_name.clone(), pad.size.0, pad.size.1));
+                padstack_names.insert((ps_name.clone(), pad.size_x, pad.size_y));
                 writeln!(
                     out,
                     "      (pin {} {} {} {})",
                     quote_id(&ps_name),
                     quote_id(&pad.number),
-                    mm_str(pad.offset.x),
-                    mm_str(pad.offset.y)
+                    mm_str(pad.position.x),
+                    mm_str(pad.position.y)
                 )
                 .unwrap();
             }
@@ -214,8 +214,8 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     writeln!(
         out,
         "    (padstack \"eak_via\" (shape (circle F.Cu {})) (shape (circle B.Cu {})))",
-        mm_str(rules.min_via_diameter),
-        mm_str(rules.min_via_diameter)
+        mm_str(def_class.via_diameter),
+        mm_str(def_class.via_diameter)
     )
     .unwrap();
     for (ps_name, w, h) in padstack_names {
@@ -231,7 +231,7 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     writeln!(out, "  )").unwrap();
 
     // Network: nets from schematic netlist + pad_nets fallback, plus net classes.
-    let nl = netlist::extract(project);
+    let nl = netlist::build(project);
     let mut net_pins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for fp in project.pcb.footprints.values() {
         for (pad, net) in &fp.pad_nets {
@@ -260,12 +260,10 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
         }
         writeln!(out, "))").unwrap();
     }
-    for (class_name, nc) in &project.pcb.net_classes {
-        write!(out, "    (class {}", quote_id(class_name)).unwrap();
-        for (net_name, assigned) in &project.pcb.net_class_map {
-            if assigned == class_name {
-                write!(out, " {}", quote_id(net_name)).unwrap();
-            }
+    for nc in &project.constraints.net_classes {
+        write!(out, "    (class {}", quote_id(&nc.name)).unwrap();
+        for net_name in &nc.nets {
+            write!(out, " {}", quote_id(net_name)).unwrap();
         }
         writeln!(
             out,
