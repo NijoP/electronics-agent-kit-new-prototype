@@ -481,7 +481,15 @@ impl ConversationStore {
                 .get_mut(id)
                 .ok_or_else(|| format!("conversation '{id}' not found"))?;
             let len = conv.messages.len();
+            let last_assistant = len.checked_sub(1).and_then(|i| conv.messages.get(i));
+            let had_progress = last_assistant.is_some_and(|m| {
+                !m.tool_calls.is_empty()
+                    || m.revision_after
+                        .zip(m.revision_before)
+                        .is_some_and(|(after, before)| after > before)
+            });
             let should_pop = len >= 2
+                && !had_progress
                 && conv.messages[len - 1].role == MessageRole::Assistant
                 && conv.messages[len - 1].outcome.as_deref() == Some("failed")
                 && conv.messages[len - 2].role == MessageRole::User
@@ -1237,6 +1245,72 @@ mod tests {
 
         assert!(store.pop_failed_turn(&c.summary.id, "continue").unwrap());
         assert_eq!(store.get(&c.summary.id).unwrap().messages.len(), 0);
+    }
+
+    #[test]
+    fn pop_failed_turn_preserves_turns_with_progress() {
+        let store = ConversationStore::in_memory();
+        let c = store
+            .create(Some("Retry progress"), None, None, None, None, None)
+            .unwrap();
+        store
+            .append_message(
+                &c.summary.id,
+                ConversationMessage {
+                    id: "u1".into(),
+                    role: MessageRole::User,
+                    text: "design stm32".into(),
+                    timestamp_ms: 1,
+                    provider_id: None,
+                    model: None,
+                    agent_role: None,
+                    tool_calls: vec![],
+                    proposal_ids: vec![],
+                    outcome: None,
+                    error: None,
+                    revision_before: None,
+                    revision_after: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .append_message(
+                &c.summary.id,
+                ConversationMessage {
+                    id: "a1".into(),
+                    role: MessageRole::Assistant,
+                    text: "timeout: global".into(),
+                    timestamp_ms: 2,
+                    provider_id: None,
+                    model: None,
+                    agent_role: None,
+                    tool_calls: vec![ToolCallRecord {
+                        id: "tc1".into(),
+                        name: "SetRequirementField".into(),
+                        summary: "set rail".into(),
+                        is_error: false,
+                        duration_ms: 5,
+                    }],
+                    proposal_ids: vec![],
+                    outcome: Some("failed".into()),
+                    error: Some("timeout: global".into()),
+                    revision_before: Some(14),
+                    revision_after: Some(25),
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert!(!store
+            .pop_failed_turn(
+                &c.summary.id,
+                "Continue from where the interrupted turn left off."
+            )
+            .unwrap());
+        assert_eq!(store.get(&c.summary.id).unwrap().messages.len(), 2);
     }
 
     #[test]

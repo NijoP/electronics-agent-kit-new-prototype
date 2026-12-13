@@ -626,12 +626,13 @@ pub fn send_message_with_provider(
 
     let next_transcript = match run_status {
         TaskRunStatus::Completed => agent.transcript().to_vec(),
-        _ if !tool_records.is_empty() || run.revision_after > revision_before => {
+        _ if !assistant_msg.tool_calls.is_empty() || run.revision_after > revision_before => {
             let mut t = prior_transcript;
             t.push(eak_intelligence::message::ChatMessage::User {
                 text: prompt.trim().to_string(),
             });
-            let steps_summary: Vec<String> = tool_records
+            let steps_summary: Vec<String> = assistant_msg
+                .tool_calls
                 .iter()
                 .take(24)
                 .map(|r| {
@@ -643,7 +644,7 @@ pub fn send_message_with_provider(
                 "Interrupted turn ({outcome_label}: {}). Revision moved r{revision_before} -> r{}. Executed {} tool call(s):\n- {}",
                 error_text.as_deref().unwrap_or("stopped"),
                 run.revision_after,
-                tool_records.len(),
+                assistant_msg.tool_calls.len(),
                 steps_summary.join("\n- ")
             );
             if !run.final_text.trim().is_empty() {
