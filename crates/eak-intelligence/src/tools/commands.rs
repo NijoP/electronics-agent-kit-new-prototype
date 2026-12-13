@@ -1529,7 +1529,7 @@ mod tests {
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 99);
+        assert_eq!(tools.len(), 100);
         for t in &tools {
             assert!(t
                 .spec
