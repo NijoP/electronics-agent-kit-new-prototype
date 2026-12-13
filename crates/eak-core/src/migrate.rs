@@ -983,4 +983,32 @@ mod tests {
         };
         assert_eq!(problems.len(), 2, "{problems:?}");
     }
+
+    #[test]
+    fn v1_through_v11_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v11 and is idempotent on re-migration.
+        let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
+        let migrated = migrate(v1_val).expect("v1 migrates to v11");
+        assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));
+        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v11");
+        assert_eq!(migrated, remigrated);
+
+        let project = from_json(&migrated.to_string()).expect("migrated v1 loads as Project");
+        assert_eq!(project.schema_version, SCHEMA_VERSION);
+        let serialized = to_json(&project);
+        let reloaded = from_json(&serialized).expect("re-serialized project loads");
+        assert_eq!(project, reloaded);
+
+        // Every version 2..=SCHEMA_VERSION upgrades cleanly to SCHEMA_VERSION and is idempotent.
+        let (v2_proj, _) = v2_fixture();
+        let v2_json = to_json(&v2_proj);
+        for ver in 2..=SCHEMA_VERSION {
+            let mut val: Value = serde_json::from_str(&v2_json).unwrap();
+            val["schema_version"] = Value::from(ver);
+            let up = migrate(val).expect("version migrates to v11");
+            assert_eq!(up["schema_version"], Value::from(SCHEMA_VERSION));
+            let up2 = migrate(up.clone()).expect("re-migrate is idempotent");
+            assert_eq!(up, up2);
+        }
+    }
 }
