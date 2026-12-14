@@ -420,4 +420,65 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
         groups(e.project()),
         "TidySheet must preserve netlist connectivity"
     );
+    for w in e
+        .project()
+        .schematic
+        .wires
+        .values()
+        .filter(|w| w.sheet_id == s1)
+    {
+        assert!(
+            w.a.x == w.b.x || w.a.y == w.b.y,
+            "TidySheet must never leave diagonal wires: {w:?}"
+        );
+    }
+}
+
+#[test]
+fn tidy_sheet_reorthogonalizes_l_wires_when_symbols_move() {
+    let mut e = Engine::in_memory(Project::new("tidy-ortho"));
+    let s1 = e.project().sheets_in_order()[0].id.clone();
+    let r1 = place(&mut e, &s1, 10.0);
+    let r2 = ok(
+        &mut e,
+        C::PlaceSymbol {
+            sheet_id: Some(s1.clone()),
+            component_id: "R_0603".into(),
+            position: Point::mm(30.0, 20.0),
+            rotation: Default::default(),
+            refdes: None,
+            value: None,
+        },
+    )
+    .created[0]
+        .clone();
+    ok(
+        &mut e,
+        C::ConnectPins {
+            a_symbol: r1,
+            a_pin: "2".into(),
+            b_symbol: r2,
+            b_pin: "1".into(),
+        },
+    );
+    let before_nets = groups(e.project());
+    ok(
+        &mut e,
+        C::TidySheet {
+            sheet_id: Some(s1.clone()),
+        },
+    );
+    for w in e
+        .project()
+        .schematic
+        .wires
+        .values()
+        .filter(|w| w.sheet_id == s1)
+    {
+        assert!(
+            w.a.x == w.b.x || w.a.y == w.b.y,
+            "expected orthogonal wire after TidySheet, got diagonal {w:?}"
+        );
+    }
+    assert_eq!(before_nets, groups(e.project()));
 }
